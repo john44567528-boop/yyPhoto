@@ -49,8 +49,8 @@ private fun Tool(icon: ImageVector, label: String, selected: Boolean = false, cl
     }
 
 @Composable
-fun Editor(store: Store, initial: Project, close: () -> Unit) {
-    var cut by remember { mutableStateOf(false) }
+fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit) {
+    var cut by remember { mutableStateOf(startCut) }
     var crop by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var drawing by remember { mutableStateOf(false) }
@@ -67,7 +67,7 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
     var param by remember { mutableIntStateOf(0) }
     var pending by remember { mutableStateOf<String?>(null) }
     var p by remember { mutableStateOf(initial) }
-    var sel by remember { mutableIntStateOf(-1) }
+    var sel by remember { mutableIntStateOf(if (startCut) 0 else -1) }
     var textDialog by remember { mutableStateOf(false) }
     var export by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -152,17 +152,17 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
                             Swatches(pen, colors.drop(1)) { pen = it }
                         }
                     }
+                    if (adjust) {
+                        Chips(listOf("Фильтры" to false, "Настройки" to true), manual) { manual = it }
+                        if (manual) {
+                            Chips(params.mapIndexed { i, n -> n to i }, param) { param = it }
+                            Text("${params[param]}: ${(p.adj[param] * 100).toInt()}")
+                            Slider(p.adj[param], { v -> p = p.copy(adj = p.adj.mapIndexed { i, old -> if (i == param) v else old }) },
+                                valueRange = -1f..1f)
+                            TextButton({ p = p.copy(adj = List(7) { 0f }, filter = 0) }) { Text("Сбросить всё") }
+                        } else Chips(filters.mapIndexed { i, f -> f.first to i }, p.filter) { p = p.copy(filter = it) }
+                    }
                     p.layers.getOrNull(sel)?.let { l ->
-                        if (adjust && l.image.isNotEmpty()) {
-                            Chips(listOf("Фильтры" to false, "Настройки" to true), manual) { manual = it }
-                            if (manual) {
-                                Chips(params.mapIndexed { i, n -> n to i }, param) { param = it }
-                                Text("${params[param]}: ${(l.adj[param] * 100).toInt()}")
-                                Slider(l.adj[param], { v -> edit { it.copy(adj = it.adj.mapIndexed { i, old -> if (i == param) v else old }) } },
-                                    valueRange = -1f..1f)
-                                TextButton({ edit { it.copy(adj = List(7) { 0f }, filter = 0) } }) { Text("Сбросить всё") }
-                            } else Chips(filters.mapIndexed { i, f -> f.first to i }, l.filter) { v -> edit { it.copy(filter = v) } }
-                        }
                         if (l.image.isEmpty()) {
                             if (l.shape == 0) {
                             Chips(fonts.mapIndexed { i, f -> f.first to i }, l.font) { v -> edit { it.copy(font = v) } }
@@ -175,14 +175,12 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
                         }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(4.dp)) {
-                        val image = !p.layers.getOrNull(sel)?.image.isNullOrEmpty()
                         Tool(Icons.Default.AddPhotoAlternate, "Фото") { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
                         Tool(Icons.Default.TextFields, "Текст") { textDialog = true }
                         Tool(Icons.Default.Category, "Фигуры") { menu = true }
                         Tool(Icons.Default.Brush, "Кисть", drawing) { drawing = !drawing; sel = -1; picking = false }
-                        Tool(Icons.Default.Tune, "Коррекция", adjust) { if (image) adjust = !adjust else toast("Сначала выберите фото") }
+                        Tool(Icons.Default.Tune, "Коррекция", adjust) { adjust = !adjust }
                         Tool(Icons.Default.Crop, "Холст") { crop = true }
-                        Tool(Icons.Default.ContentCut, "Фон") { if (image) cut = true else toast("Сначала выберите фото") }
                         Tool(Icons.Default.FlipToFront, "Наверх") { if (sel in p.layers.indices) { val l = p.layers[sel]
                             p = p.copy(layers = p.layers - l + l); sel = p.layers.lastIndex } }
                         Tool(Icons.Default.Delete, "Удалить") { if (sel in p.layers.indices) {

@@ -12,8 +12,7 @@ import kotlin.math.abs
 data class Layer(val text: String = "", val image: String = "", val x: Float, val y: Float,
     val scale: Float = 1f, val angle: Float = 0f, val color: Int = Color.BLACK,
     val sx: Float = 1f, val sy: Float = 1f, val orig: String = "", val font: Int = 0, val fx: Int = 0,
-    val shape: Int = 0,
-    val filter: Int = 0, val adj: List<Float> = List(7) { 0f })
+    val shape: Int = 0)
 
 val params = listOf("Экспозиция", "Яркость", "Контраст", "Насыщенность", "Тепло", "Оттенок", "Блёклость")
 
@@ -31,9 +30,9 @@ val filters = listOf(
     "Плёнка" to floatArrayOf(0f, 0f, .2f, -.1f, 0f, -.2f, .25f),
     "Негатив" to floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f))
 
-private fun colorFilter(l: Layer): ColorFilter? {
-    if (l.filter == 0 && l.adj.all { it == 0f }) return null
-    val v = FloatArray(7) { filters[l.filter].second[it] + l.adj[it] }
+private fun colorFilter(p: Project): ColorFilter? {
+    if (p.filter == 0 && p.adj.all { it == 0f }) return null
+    val v = FloatArray(7) { filters[p.filter].second[it] + p.adj[it] }
     val m = ColorMatrix().apply { setSaturation((1 + v[3]).coerceAtLeast(0f)) }
     val c = (1 + v[2] * .8f).coerceAtLeast(0f)
     val fade = v[6].coerceIn(0f, 1f)
@@ -44,7 +43,7 @@ private fun colorFilter(l: Layer): ColorFilter? {
         0f, gain, 0f, 0f, base - v[5] * 30,
         0f, 0f, gain, 0f, base - v[4] * 35,
         0f, 0f, 0f, 1f, 0f)))
-    if (l.filter == 10) m.postConcat(ColorMatrix(floatArrayOf(
+    if (p.filter == 10) m.postConcat(ColorMatrix(floatArrayOf(
         -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f)))
     return ColorMatrixColorFilter(m)
 }
@@ -58,7 +57,8 @@ val fonts = listOf("Обычный" to "sans-serif", "Жирный" to "sans-ser
 val effects = listOf("Без", "Контур", "Тень", "Неон", "Плашка", "Дуга")
 
 data class Project(val id: String = UUID.randomUUID().toString(), val name: String,
-    val w: Int, val h: Int, val bg: Int, val layers: List<Layer> = emptyList())
+    val w: Int, val h: Int, val bg: Int, val layers: List<Layer> = emptyList(),
+    val filter: Int = 0, val adj: List<Float> = List(7) { 0f })
 
 class Store(private val c: Context) {
     private val dir = File(c.filesDir, "projects").apply { mkdirs() }
@@ -76,18 +76,18 @@ class Store(private val c: Context) {
             List(a.length()) { a.getJSONObject(it).run {
                 Layer(getString("t"), getString("i"), getDouble("x").toFloat(), getDouble("y").toFloat(),
                     getDouble("s").toFloat(), getDouble("a").toFloat(), getInt("c"),
-                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"), optInt("fl"),
-                    optString("adj").split(',').mapNotNull { v -> v.toFloatOrNull() }.takeIf { v -> v.size == 7 } ?: List(7) { 0f })
-            } })
+                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"))
+            } }, o.optInt("fl"),
+            o.optString("adj").split(',').mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 7 } ?: List(7) { 0f })
     }
 
     fun save(p: Project) {
         val a = JSONArray()
         p.layers.forEach { a.put(JSONObject().put("t", it.text).put("i", it.image).put("x", it.x).put("y", it.y)
             .put("s", it.scale).put("a", it.angle).put("c", it.color)
-            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape).put("fl", it.filter).put("adj", it.adj.joinToString(","))) }
+            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape)) }
         File(dir, "${p.id}.json").writeText(JSONObject().put("name", p.name).put("w", p.w).put("h", p.h)
-            .put("bg", p.bg).put("layers", a).toString())
+            .put("bg", p.bg).put("fl", p.filter).put("adj", p.adj.joinToString(",")).put("layers", a).toString())
     }
 
     fun delete(p: Project) {
@@ -131,6 +131,11 @@ class Store(private val c: Context) {
     }
 
     fun draw(cv: Canvas, p: Project) {
+        val saved = cv.save()
+        colorFilter(p)?.let { f ->
+            cv.saveLayer(0f, 0f, p.w.toFloat(), p.h.toFloat(), Paint().apply { colorFilter = f })
+            cv.drawRect(0f, 0f, p.w.toFloat(), p.h.toFloat(), Paint().apply { color = p.bg })
+        }
         p.layers.forEach { l ->
             cv.save(); cv.translate(l.x, l.y); cv.rotate(l.angle); cv.scale(l.scale * l.sx, l.scale * l.sy)
             if (l.shape == 100) drawStroke(cv, l)
@@ -139,12 +144,11 @@ class Store(private val c: Context) {
                 drawText(cv, l)
             } else bitmap(l.image)?.let {
                 paint.color = Color.BLACK
-                paint.colorFilter = colorFilter(l)
                 cv.drawBitmap(it, -it.width / 2f, -it.height / 2f, paint)
-                paint.colorFilter = null
             }
             cv.restore()
         }
+        cv.restoreToCount(saved)
     }
 
     private fun points(l: Layer) = l.text.split(' ').map { it.substringBefore(',').toFloat() to it.substringAfter(',').toFloat() }
@@ -259,7 +263,7 @@ class Store(private val c: Context) {
     // цвет точки холста для пипетки
     fun colorAt(p: Project, x: Float, y: Float): Int {
         val b = Bitmap.createBitmap(p.w, p.h, Bitmap.Config.ARGB_8888)
-        val cv = Canvas(b); cv.drawColor(p.bg); draw(cv, p)
+        val cv = Canvas(b); cv.drawColor(p.bg); draw(cv, p.copy(filter = 0, adj = List(7) { 0f }))
         val c = b.getPixel(x.toInt().coerceIn(0, p.w - 1), y.toInt().coerceIn(0, p.h - 1))
         b.recycle()
         return c
