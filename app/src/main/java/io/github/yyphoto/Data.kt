@@ -7,10 +7,15 @@ import android.provider.MediaStore
 import org.json.*
 import java.io.File
 import java.util.UUID
+import kotlin.math.abs
 
 data class Layer(val text: String = "", val image: String = "", val x: Float, val y: Float,
     val scale: Float = 1f, val angle: Float = 0f, val color: Int = Color.BLACK,
-    val sx: Float = 1f, val sy: Float = 1f, val orig: String = "", val font: Int = 0, val fx: Int = 0)
+    val sx: Float = 1f, val sy: Float = 1f, val orig: String = "", val font: Int = 0, val fx: Int = 0,
+    val shape: Int = 0)
+
+val brushes = listOf("Ручка", "Маркер", "Неон", "Пунктир", "Спрей")
+val shapes = listOf("Квадрат", "Круг", "Скруглённый", "Треугольник", "Звезда", "Печенька")
 
 val fonts = listOf("Обычный" to "sans-serif", "Жирный" to "sans-serif-black", "Узкий" to "sans-serif-condensed",
     "С засечками" to "serif", "Моно" to "monospace", "Капитель" to "sans-serif-smallcaps", "Рукопись" to "cursive", "Casual" to "casual")
@@ -33,7 +38,7 @@ class Store(private val c: Context) {
             List(a.length()) { a.getJSONObject(it).run {
                 Layer(getString("t"), getString("i"), getDouble("x").toFloat(), getDouble("y").toFloat(),
                     getDouble("s").toFloat(), getDouble("a").toFloat(), getInt("c"),
-                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"))
+                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"))
             } })
     }
 
@@ -41,7 +46,7 @@ class Store(private val c: Context) {
         val a = JSONArray()
         p.layers.forEach { a.put(JSONObject().put("t", it.text).put("i", it.image).put("x", it.x).put("y", it.y)
             .put("s", it.scale).put("a", it.angle).put("c", it.color)
-            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx)) }
+            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape)) }
         File(dir, "${p.id}.json").writeText(JSONObject().put("name", p.name).put("w", p.w).put("h", p.h)
             .put("bg", p.bg).put("layers", a).toString())
     }
@@ -80,6 +85,8 @@ class Store(private val c: Context) {
     }
 
     fun size(l: Layer): Pair<Float, Float> {
+        if (l.shape == 100) points(l).let { q -> return (q.maxOf { abs(it.first) } * 2 + l.font) to (q.maxOf { abs(it.second) } * 2 + l.font) }
+        if (l.shape > 0) return 300f to 300f
         if (l.image.isEmpty()) paint.typeface = font(l.font)
         if (l.image.isEmpty()) return paint.measureText(l.text) + 48f to if (l.fx == 5) 280f else 140f
         val b = bitmap(l.image) ?: return 0f to 0f
@@ -89,7 +96,9 @@ class Store(private val c: Context) {
     fun draw(cv: Canvas, p: Project) {
         p.layers.forEach { l ->
             cv.save(); cv.translate(l.x, l.y); cv.rotate(l.angle); cv.scale(l.scale * l.sx, l.scale * l.sy)
-            if (l.image.isEmpty()) {
+            if (l.shape == 100) drawStroke(cv, l)
+            else if (l.shape > 0) drawShape(cv, l)
+            else if (l.image.isEmpty()) {
                 drawText(cv, l)
             } else bitmap(l.image)?.let {
                 paint.color = Color.BLACK
@@ -97,6 +106,60 @@ class Store(private val c: Context) {
             }
             cv.restore()
         }
+    }
+
+    private fun points(l: Layer) = l.text.split(' ').map { it.substringBefore(',').toFloat() to it.substringAfter(',').toFloat() }
+
+    private fun drawStroke(cv: Canvas, l: Layer) {
+        val q = points(l)
+        val w = l.font.toFloat()
+        val s = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = l.color; style = Paint.Style.STROKE; strokeWidth = w
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        val path = Path().apply { moveTo(q[0].first, q[0].second); lineTo(q[0].first + 0.1f, q[0].second); q.forEach { lineTo(it.first, it.second) } }
+        when (l.fx) {
+            1 -> { s.alpha = 110; s.strokeWidth = w * 2; s.strokeCap = Paint.Cap.SQUARE }
+            2 -> s.setShadowLayer(w * 1.5f, 0f, 0f, l.color)
+            3 -> s.pathEffect = DashPathEffect(floatArrayOf(w * 2, w * 2), 0f)
+        }
+        if (l.fx == 4) {
+            val random = java.util.Random(1)
+            s.strokeWidth = 4f
+            q.forEach { (x, y) -> repeat(14) { cv.drawPoint(x + random.nextGaussian().toFloat() * w / 2, y + random.nextGaussian().toFloat() * w / 2, s) } }
+        } else cv.drawPath(path, s)
+        if (l.fx == 2) { s.clearShadowLayer(); s.color = Color.WHITE; s.strokeWidth = w / 3; cv.drawPath(path, s) }
+    }
+
+    private fun drawShape(cv: Canvas, l: Layer) {
+        paint.color = l.color
+        when (l.shape) {
+            1 -> cv.drawRect(-150f, -150f, 150f, 150f, paint)
+            2 -> cv.drawCircle(0f, 0f, 150f, paint)
+            3 -> cv.drawRoundRect(-150f, -150f, 150f, 150f, 70f, 70f, paint)
+            else -> {
+                val n = when (l.shape) { 4 -> 3; 5 -> 10; else -> 120 }
+                val path = Path()
+                for (i in 0 until n) {
+                    val t = i * 2 * Math.PI / n - Math.PI / 2
+                    val r = when { l.shape == 5 && i % 2 == 1 -> 65.0
+                        l.shape == 6 -> 150 * (0.93 + 0.07 * kotlin.math.cos(8 * t))
+                        else -> 150.0 }
+                    val x = (r * kotlin.math.cos(t)).toFloat(); val y = (r * kotlin.math.sin(t)).toFloat()
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close(); cv.drawPath(path, paint)
+            }
+        }
+    }
+
+    // цвет точки холста для пипетки
+    fun colorAt(p: Project, x: Float, y: Float): Int {
+        val b = Bitmap.createBitmap(p.w, p.h, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b); cv.drawColor(p.bg); draw(cv, p)
+        val c = b.getPixel(x.toInt().coerceIn(0, p.w - 1), y.toInt().coerceIn(0, p.h - 1))
+        b.recycle()
+        return c
     }
 
     private fun drawText(cv: Canvas, l: Layer) {
