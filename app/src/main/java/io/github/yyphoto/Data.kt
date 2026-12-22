@@ -12,10 +12,46 @@ import kotlin.math.abs
 data class Layer(val text: String = "", val image: String = "", val x: Float, val y: Float,
     val scale: Float = 1f, val angle: Float = 0f, val color: Int = Color.BLACK,
     val sx: Float = 1f, val sy: Float = 1f, val orig: String = "", val font: Int = 0, val fx: Int = 0,
-    val shape: Int = 0)
+    val shape: Int = 0,
+    val filter: Int = 0, val adj: List<Float> = List(7) { 0f })
 
-val brushes = listOf("Ручка", "Маркер", "Неон", "Пунктир", "Спрей")
-val shapes = listOf("Квадрат", "Круг", "Скруглённый", "Треугольник", "Звезда", "Печенька")
+val params = listOf("Экспозиция", "Яркость", "Контраст", "Насыщенность", "Тепло", "Оттенок", "Блёклость")
+
+// название и значения в порядке params
+val filters = listOf(
+    "Оригинал" to floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    "Ч/Б" to floatArrayOf(0f, 0f, 0f, -1f, 0f, 0f, 0f),
+    "Нуар" to floatArrayOf(-.1f, 0f, .5f, -1f, 0f, 0f, 0f),
+    "Сепия" to floatArrayOf(0f, 0f, 0f, -1f, .9f, 0f, .2f),
+    "Тёплый" to floatArrayOf(0f, 0f, 0f, .1f, .5f, 0f, 0f),
+    "Холодный" to floatArrayOf(0f, 0f, 0f, 0f, -.5f, 0f, 0f),
+    "Яркий" to floatArrayOf(.15f, 0f, .15f, .4f, 0f, 0f, 0f),
+    "Винтаж" to floatArrayOf(0f, 0f, 0f, -.25f, .35f, 0f, .5f),
+    "Мягкий" to floatArrayOf(0f, .05f, -.25f, -.2f, 0f, 0f, .4f),
+    "Плёнка" to floatArrayOf(0f, 0f, .2f, -.1f, 0f, -.2f, .25f),
+    "Негатив" to floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f))
+
+private fun colorFilter(l: Layer): ColorFilter? {
+    if (l.filter == 0 && l.adj.all { it == 0f }) return null
+    val v = FloatArray(7) { filters[l.filter].second[it] + l.adj[it] }
+    val m = ColorMatrix().apply { setSaturation((1 + v[3]).coerceAtLeast(0f)) }
+    val c = (1 + v[2] * .8f).coerceAtLeast(0f)
+    val fade = v[6].coerceIn(0f, 1f)
+    val gain = Math.pow(2.0, v[0].toDouble()).toFloat() * c * (1 - fade * .3f)
+    val base = (128 * (1 - c) + v[1] * 100) * (1 - fade * .3f) + fade * 60
+    m.postConcat(ColorMatrix(floatArrayOf(
+        gain, 0f, 0f, 0f, base + v[4] * 35,
+        0f, gain, 0f, 0f, base - v[5] * 30,
+        0f, 0f, gain, 0f, base - v[4] * 35,
+        0f, 0f, 0f, 1f, 0f)))
+    if (l.filter == 10) m.postConcat(ColorMatrix(floatArrayOf(
+        -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f)))
+    return ColorMatrixColorFilter(m)
+}
+
+val brushes = listOf("Ручка", "Маркер", "Неон", "Пунктир", "Спрей", "Карандаш", "Перо", "Радуга", "Точки", "Звёзды")
+val shapes = listOf("Квадрат", "Круг", "Скруглённый", "Треугольник", "Звезда", "Печенька",
+    "Стрелка", "Двойная стрелка", "Тонкая стрелка", "Шеврон", "Изогнутая стрелка")
 
 val fonts = listOf("Обычный" to "sans-serif", "Жирный" to "sans-serif-black", "Узкий" to "sans-serif-condensed",
     "С засечками" to "serif", "Моно" to "monospace", "Капитель" to "sans-serif-smallcaps", "Рукопись" to "cursive", "Casual" to "casual")
@@ -27,7 +63,9 @@ data class Project(val id: String = UUID.randomUUID().toString(), val name: Stri
 class Store(private val c: Context) {
     private val dir = File(c.filesDir, "projects").apply { mkdirs() }
     private val images = File(c.filesDir, "images").apply { mkdirs() }
-    private val cache = HashMap<String, Bitmap?>()
+    private val cache = object : android.util.LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 4096).toInt()) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
+    }
 
     fun all() = dir.listFiles().orEmpty().filter { it.extension == "json" }
         .sortedByDescending { it.lastModified() }.mapNotNull { runCatching { read(it) }.getOrNull() }
@@ -38,7 +76,8 @@ class Store(private val c: Context) {
             List(a.length()) { a.getJSONObject(it).run {
                 Layer(getString("t"), getString("i"), getDouble("x").toFloat(), getDouble("y").toFloat(),
                     getDouble("s").toFloat(), getDouble("a").toFloat(), getInt("c"),
-                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"))
+                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"), optInt("fl"),
+                    optString("adj").split(',').mapNotNull { v -> v.toFloatOrNull() }.takeIf { v -> v.size == 7 } ?: List(7) { 0f })
             } })
     }
 
@@ -46,7 +85,7 @@ class Store(private val c: Context) {
         val a = JSONArray()
         p.layers.forEach { a.put(JSONObject().put("t", it.text).put("i", it.image).put("x", it.x).put("y", it.y)
             .put("s", it.scale).put("a", it.angle).put("c", it.color)
-            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape)) }
+            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape).put("fl", it.filter).put("adj", it.adj.joinToString(","))) }
         File(dir, "${p.id}.json").writeText(JSONObject().put("name", p.name).put("w", p.w).put("h", p.h)
             .put("bg", p.bg).put("layers", a).toString())
     }
@@ -70,15 +109,13 @@ class Store(private val c: Context) {
 
     private fun font(i: Int) = Typeface.create(fonts.getOrElse(i) { fonts[0] }.second, Typeface.NORMAL)
 
-    fun bitmap(name: String) = cache.getOrPut(name) {
-        runCatching {
+    fun bitmap(name: String): Bitmap? = cache.get(name) ?: runCatching {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(File(images, name))) { d, info, _ ->
                 d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val k = minOf(1f, 2048f / maxOf(info.size.width, info.size.height))
                 d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
             }
-        }.getOrNull()
-    }
+        }.getOrNull()?.also { cache.put(name, it) }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         textSize = 96f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
@@ -102,7 +139,9 @@ class Store(private val c: Context) {
                 drawText(cv, l)
             } else bitmap(l.image)?.let {
                 paint.color = Color.BLACK
+                paint.colorFilter = colorFilter(l)
                 cv.drawBitmap(it, -it.width / 2f, -it.height / 2f, paint)
+                paint.colorFilter = null
             }
             cv.restore()
         }
@@ -123,12 +162,55 @@ class Store(private val c: Context) {
             2 -> s.setShadowLayer(w * 1.5f, 0f, 0f, l.color)
             3 -> s.pathEffect = DashPathEffect(floatArrayOf(w * 2, w * 2), 0f)
         }
-        if (l.fx == 4) {
+        if (l.fx >= 5) {
+            val random = java.util.Random(1)
+            s.style = Paint.Style.FILL
+            var n = 0
+            fun at(x: Float, y: Float) {
+                when (l.fx) {
+                    5 -> repeat(5) { s.alpha = 120; cv.drawCircle(x + (random.nextFloat() - .5f) * w, y + (random.nextFloat() - .5f) * w, 1.5f, s) }
+                    6 -> { s.strokeWidth = 4f; cv.drawLine(x - w / 2, y + w / 2, x + w / 2, y - w / 2, s) }
+                    7 -> { s.color = Color.HSVToColor(floatArrayOf((n * 4f) % 360, .8f, 1f)); cv.drawCircle(x, y, w / 2, s) }
+                    8 -> if (n % (w.toInt() / 2 + 4) == 0) cv.drawCircle(x, y, w / 2, s)
+                    else -> if (n % (w.toInt() / 2 + 6) == 0) {
+                        s.textSize = w * (1f + random.nextFloat()); s.textAlign = Paint.Align.CENTER
+                        cv.drawText("★", x + (random.nextFloat() - .5f) * w, y + (random.nextFloat() - .5f) * w, s)
+                    }
+                }
+                n++
+            }
+            val m = android.graphics.PathMeasure(path, false)
+            val pos = FloatArray(2)
+            var d = 0f
+            while (d <= m.length) { m.getPosTan(d, pos, null); at(pos[0], pos[1]); d += 2f }
+        } else if (l.fx == 4) {
             val random = java.util.Random(1)
             s.strokeWidth = 4f
             q.forEach { (x, y) -> repeat(14) { cv.drawPoint(x + random.nextGaussian().toFloat() * w / 2, y + random.nextGaussian().toFloat() * w / 2, s) } }
         } else cv.drawPath(path, s)
         if (l.fx == 2) { s.clearShadowLayer(); s.color = Color.WHITE; s.strokeWidth = w / 3; cv.drawPath(path, s) }
+    }
+
+    private fun drawArrow(cv: Canvas, type: Int) {
+        fun poly(vararg v: Int) {
+            val path = Path().apply {
+                moveTo(v[0].toFloat(), v[1].toFloat())
+                for (i in 2 until v.size step 2) lineTo(v[i].toFloat(), v[i + 1].toFloat())
+                close()
+            }
+            cv.drawPath(path, paint)
+        }
+        when (type) {
+            7 -> poly(-150, -50, 20, -50, 20, -120, 150, 0, 20, 120, 20, 50, -150, 50)
+            8 -> poly(-150, 0, -50, -110, -50, -45, 50, -45, 50, -110, 150, 0, 50, 110, 50, 45, -50, 45, -50, 110)
+            9 -> poly(-150, -10, 90, -10, 50, -55, 70, -70, 150, 0, 70, 70, 50, 55, 90, 10, -150, 10)
+            10 -> poly(-90, -150, 90, 0, -90, 150, -90, 70, -10, 0, -90, -70)
+            else -> {
+                val stroke = Paint(paint).apply { style = Paint.Style.STROKE; strokeWidth = 44f }
+                cv.drawPath(Path().apply { moveTo(-120f, 120f); quadTo(-120f, -70f, 60f, -70f) }, stroke)
+                poly(50, -140, 150, -70, 50, 0)
+            }
+        }
     }
 
     private fun drawShape(cv: Canvas, l: Layer) {
@@ -137,6 +219,7 @@ class Store(private val c: Context) {
             1 -> cv.drawRect(-150f, -150f, 150f, 150f, paint)
             2 -> cv.drawCircle(0f, 0f, 150f, paint)
             3 -> cv.drawRoundRect(-150f, -150f, 150f, 150f, 70f, 70f, paint)
+            in 7..11 -> drawArrow(cv, l.shape)
             else -> {
                 val n = when (l.shape) { 4 -> 3; 5 -> 10; else -> 120 }
                 val path = Path()
@@ -164,6 +247,13 @@ class Store(private val c: Context) {
         val x = r.left.toInt().coerceIn(0, src.width - 1); val y = r.top.toInt().coerceIn(0, src.height - 1)
         val w = r.width().toInt().coerceIn(1, src.width - x); val h = r.height().toInt().coerceIn(1, src.height - y)
         return if (w == src.width && h == src.height) name else savePng(Bitmap.createBitmap(src, x, y, w, h))
+    }
+
+    fun thumbnail(p: Project): Bitmap {
+        val k = 400f / maxOf(p.w, p.h)
+        val b = Bitmap.createBitmap((p.w * k).toInt().coerceAtLeast(1), (p.h * k).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b); cv.drawColor(if (p.bg == 0) Color.LTGRAY else p.bg); cv.scale(k, k); draw(cv, p)
+        return b
     }
 
     // цвет точки холста для пипетки

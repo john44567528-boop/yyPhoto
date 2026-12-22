@@ -108,6 +108,8 @@ fun Cutout(store: Store, layer: Layer, done: (Layer) -> Unit, cancel: () -> Unit
                 }
                 if (busy) CircularProgressIndicator()
             }
+            Text(listOf("Водите пальцем, чтобы стереть", "Водите пальцем, чтобы вернуть", "Нажмите на цвет, чтобы убрать его")[mode] +
+                ". «Авто» убирает однотонный фон", style = MaterialTheme.typography.labelMedium)
             Chips(listOf("Стереть" to 0, "Вернуть" to 1, "По цвету" to 2), mode) { mode = it }
             Text(if (mode == 2) "Чувствительность: нажмите на цвет" else "Размер кисти / чувствительность")
             Slider(amount, { amount = it }, valueRange = 5f..120f)
@@ -157,7 +159,7 @@ fun Crop(b: Bitmap, done: (RectF) -> Unit, cancel: () -> Unit) {
                         .forEach { drawCircle(Color(0xFF7F67BE), 10.dp.toPx(), it) }
                 }
             }
-            Text("${r.width().toInt()} × ${r.height().toInt()}")
+            Text("Тяните углы рамки · ${r.width().toInt()} × ${r.height().toInt()}")
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 TextButton(cancel) { Text("Отмена") }
                 Button({ done(r) }) { Text("Готово") }

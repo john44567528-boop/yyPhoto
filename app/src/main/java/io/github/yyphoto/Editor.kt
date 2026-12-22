@@ -26,10 +26,27 @@ import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import kotlinx.coroutines.*
 import kotlin.math.*
 
 private val handles = listOf(-1f, 0f, 1f).flatMap { x -> listOf(-1f, 0f, 1f).map { Offset(x, it) } } - Offset.Zero
+
+@Composable
+private fun TopAction(icon: ImageVector, label: String, enabled: Boolean = true, click: () -> Unit) =
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(click, enabled = enabled) { Icon(icon, label) }
+        Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+
+@Composable
+private fun Tool(icon: ImageVector, label: String, selected: Boolean = false, click: () -> Unit) =
+    Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        FilledTonalIconToggleButton(selected, { click() }) { Icon(icon, label) }
+        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
 
 @Composable
 fun Editor(store: Store, initial: Project, close: () -> Unit) {
@@ -45,6 +62,9 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
     var z by remember { mutableFloatStateOf(1f) }
     var off by remember { mutableStateOf(Offset.Zero) }
     var menu by remember { mutableStateOf(false) }
+    var adjust by remember { mutableStateOf(false) }
+    var manual by remember { mutableStateOf(false) }
+    var param by remember { mutableIntStateOf(0) }
     var pending by remember { mutableStateOf<String?>(null) }
     var p by remember { mutableStateOf(initial) }
     var sel by remember { mutableIntStateOf(-1) }
@@ -111,13 +131,19 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
     Scaffold(
         topBar = { TopAppBar({ Text(p.name, maxLines = 1) },
             navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } },
-            actions = { IconButton({ go(-1) }, enabled = step > 0 || p != history[step]) { Icon(Icons.AutoMirrored.Filled.Undo, "Шаг назад") }
-                IconButton({ go(1) }, enabled = step < history.lastIndex && p == history[step]) { Icon(Icons.AutoMirrored.Filled.Redo, "Шаг вперёд") }
-                if (z != 1f || off != Offset.Zero) IconButton({ z = 1f; off = Offset.Zero }) { Icon(Icons.Default.FitScreen, "Вписать") }
+            actions = { TopAction(Icons.AutoMirrored.Filled.Undo, "Назад", step > 0 || p != history[step]) { go(-1) }
+                TopAction(Icons.AutoMirrored.Filled.Redo, "Вперёд", step < history.lastIndex && p == history[step]) { go(1) }
+                if (z != 1f || off != Offset.Zero) TopAction(Icons.Default.FitScreen, "Вписать") { z = 1f; off = Offset.Zero }
                 FilledTonalButton({ export = true }) { Text("Экспорт") } }) },
         bottomBar = {
             Surface(tonalElevation = 3.dp, shape = MaterialTheme.shapes.extraLarge) {
                 Column(Modifier.navigationBarsPadding().padding(12.dp).fillMaxWidth()) {
+                    Text(when {
+                        picking -> "Нажмите на холст, чтобы взять цвет"
+                        drawing -> "Палец рисует, два пальца двигают холст"
+                        sel >= 0 -> "Точки меняют размер, два пальца крутят"
+                        else -> "Нажмите на объект, чтобы выбрать"
+                    }, style = MaterialTheme.typography.labelMedium)
                     if (drawing) {
                         Chips(brushes.mapIndexed { i, n -> n to i }, brush) { brush = it }
                         Slider(width, { width = it }, valueRange = 4f..80f)
@@ -127,6 +153,16 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
                         }
                     }
                     p.layers.getOrNull(sel)?.let { l ->
+                        if (adjust && l.image.isNotEmpty()) {
+                            Chips(listOf("Фильтры" to false, "Настройки" to true), manual) { manual = it }
+                            if (manual) {
+                                Chips(params.mapIndexed { i, n -> n to i }, param) { param = it }
+                                Text("${params[param]}: ${(l.adj[param] * 100).toInt()}")
+                                Slider(l.adj[param], { v -> edit { it.copy(adj = it.adj.mapIndexed { i, old -> if (i == param) v else old }) } },
+                                    valueRange = -1f..1f)
+                                TextButton({ edit { it.copy(adj = List(7) { 0f }, filter = 0) } }) { Text("Сбросить всё") }
+                            } else Chips(filters.mapIndexed { i, f -> f.first to i }, l.filter) { v -> edit { it.copy(filter = v) } }
+                        }
                         if (l.image.isEmpty()) {
                             if (l.shape == 0) {
                             Chips(fonts.mapIndexed { i, f -> f.first to i }, l.font) { v -> edit { it.copy(font = v) } }
@@ -139,22 +175,18 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
                         }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(4.dp)) {
-                        FilledIconToggleButton(drawing, { drawing = it; sel = -1; picking = false }) { Icon(Icons.Default.Brush, "Рисовать") }
-                        FilledTonalIconButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) { Icon(Icons.Default.AddPhotoAlternate, "Фото") }
-                        FilledTonalIconButton({ textDialog = true }) { Icon(Icons.Default.TextFields, "Текст") }
-                        Box {
-                            FilledTonalIconButton({ menu = true }) { Icon(Icons.Default.Category, "Фигура") }
-                            DropdownMenu(menu, { menu = false }) {
-                                shapes.forEachIndexed { i, n -> DropdownMenuItem({ Text(n) }, {
-                                    add(Layer(shape = i + 1, x = p.w / 2f, y = p.h / 2f, color = 0xFF6750A4.toInt())); menu = false }) }
-                            }
-                        }
-                        IconButton({ crop = true }) { Icon(Icons.Default.Crop, "Обрезать холст") }
-                        FilledTonalIconButton({ if (p.layers.getOrNull(sel)?.image.isNullOrEmpty()) toast("Сначала выберите фото") else cut = true }) { Icon(Icons.Default.ContentCut, "Вырезать фон") }
-                        IconButton({ if (sel in p.layers.indices) { val l = p.layers[sel]
-                            p = p.copy(layers = p.layers - l + l); sel = p.layers.lastIndex } }) { Icon(Icons.Default.FlipToFront, "Наверх") }
-                        IconButton({ if (sel in p.layers.indices) {
-                            p = p.copy(layers = p.layers.filterIndexed { i, _ -> i != sel }); sel = -1 } }) { Icon(Icons.Default.Delete, "Удалить слой") }
+                        val image = !p.layers.getOrNull(sel)?.image.isNullOrEmpty()
+                        Tool(Icons.Default.AddPhotoAlternate, "Фото") { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+                        Tool(Icons.Default.TextFields, "Текст") { textDialog = true }
+                        Tool(Icons.Default.Category, "Фигуры") { menu = true }
+                        Tool(Icons.Default.Brush, "Кисть", drawing) { drawing = !drawing; sel = -1; picking = false }
+                        Tool(Icons.Default.Tune, "Коррекция", adjust) { if (image) adjust = !adjust else toast("Сначала выберите фото") }
+                        Tool(Icons.Default.Crop, "Холст") { crop = true }
+                        Tool(Icons.Default.ContentCut, "Фон") { if (image) cut = true else toast("Сначала выберите фото") }
+                        Tool(Icons.Default.FlipToFront, "Наверх") { if (sel in p.layers.indices) { val l = p.layers[sel]
+                            p = p.copy(layers = p.layers - l + l); sel = p.layers.lastIndex } }
+                        Tool(Icons.Default.Delete, "Удалить") { if (sel in p.layers.indices) {
+                            p = p.copy(layers = p.layers.filterIndexed { n, _ -> n != sel }); sel = -1 } }
                     }
                 }
             }
@@ -263,9 +295,35 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
 
     if (textDialog) {
         var t by remember { mutableStateOf("") }
-        AlertDialog({ textDialog = false }, title = { Text("Текст") },
-            text = { OutlinedTextField(t, { t = it }, singleLine = true, shape = MaterialTheme.shapes.large) },
-            confirmButton = { Button({ if (t.isNotBlank()) add(Layer(text = t, x = p.w / 2f, y = p.h / 2f)); textDialog = false }) { Text("Добавить") } })
+        ModalBottomSheet({ textDialog = false }) {
+            Column(Modifier.padding(24.dp).fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
+                Text("Текст", style = MaterialTheme.typography.headlineSmall)
+                OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), singleLine = true, shape = MaterialTheme.shapes.large)
+                Button({ if (t.isNotBlank()) add(Layer(text = t, x = p.w / 2f, y = p.h / 2f)); textDialog = false }, Modifier.fillMaxWidth()) { Text("Добавить") }
+            }
+        }
+    }
+    if (menu) {
+        val tint = MaterialTheme.colorScheme.primary.toArgb()
+        ModalBottomSheet({ menu = false }) {
+            LazyVerticalGrid(GridCells.Adaptive(80.dp), contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(shapes.size) { n ->
+                    Surface({ add(Layer(shape = n + 1, x = p.w / 2f, y = p.h / 2f, color = tint)); menu = false },
+                        shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Canvas(Modifier.aspectRatio(1f).padding(12.dp)) {
+                            drawIntoCanvas {
+                                val cv = it.nativeCanvas
+                                cv.save(); cv.scale(size.width / 300f, size.width / 300f)
+                                store.draw(cv, Project(name = "", w = 300, h = 300, bg = 0,
+                                    layers = listOf(Layer(shape = n + 1, x = 150f, y = 150f, color = tint))))
+                                cv.restore()
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     if (export) {
         var png by remember { mutableStateOf(true) }

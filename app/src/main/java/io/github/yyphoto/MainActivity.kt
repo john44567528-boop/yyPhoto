@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.*
@@ -79,16 +80,20 @@ fun Home(store: Store, open: (Project) -> Unit) {
     var create by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<Project?>(null) }
     Scaffold(
-        topBar = { LargeTopAppBar({ Text("yyPhoto") }) },
-        floatingActionButton = { LargeFloatingActionButton({ create = true }, shape = Cookie) { Icon(Icons.Default.Add, "Новый проект") } }
+        topBar = { LargeTopAppBar({ Column {
+            Text("yyPhoto")
+            Text("Долгое нажатие на проект удаляет его", style = MaterialTheme.typography.labelMedium)
+        } }) },
+        floatingActionButton = { ExtendedFloatingActionButton({ create = true }) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Новый проект") } }
     ) { pad ->
         LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.padding(pad).fillMaxSize(),
             contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list, key = { it.id }) { p ->
-                Surface(Modifier.aspectRatio(1f).combinedClickable(onLongClick = { remove = p }) { open(p) },
-                    MaterialTheme.shapes.extraLarge, MaterialTheme.colorScheme.secondaryContainer) {
-                    Box(Modifier.padding(20.dp), Alignment.BottomStart) { Text(p.name, style = MaterialTheme.typography.titleMedium) }
+                ElevatedCard(Modifier.combinedClickable(onLongClick = { remove = p }) { open(p) }, shape = MaterialTheme.shapes.extraLarge) {
+                    val preview = remember(p) { store.thumbnail(p).asImageBitmap() }
+                    Image(preview, p.name, Modifier.fillMaxWidth().aspectRatio(1f).padding(8.dp), contentScale = ContentScale.Fit)
+                    Text(p.name, Modifier.padding(16.dp, 4.dp, 16.dp, 12.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 }
             }
         }
@@ -116,16 +121,20 @@ fun Home(store: Store, open: (Project) -> Unit) {
                 Crop(store.bitmap(name)!!, { r -> photo = store.cropped(name, r); bg = 0; raw = null }) { raw = null }
             }
         }
-        if (raw == null) AlertDialog({ create = false }, title = { Text("Новый проект") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(name, { name = it }, singleLine = true, shape = MaterialTheme.shapes.large)
-                OutlinedButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) { Text(if (photo == null) "Выбрать фото" else "Фото выбрано ✓") }
+        if (raw == null) ModalBottomSheet({ create = false }) {
+            Column(Modifier.padding(24.dp).fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
+                Text("Новый проект", style = MaterialTheme.typography.headlineSmall)
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Название") }, singleLine = true, shape = MaterialTheme.shapes.large)
+                FilledTonalButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Modifier.fillMaxWidth()) { Text(if (photo == null) "Выбрать фото" else "Фото выбрано ✓") }
                 if (photo == null) Chips(listOf("1:1" to 1080, "4:5" to 1350, "9:16" to 1920), h) { h = it }
                 Swatches(bg) { bg = it }
-            } },
-            confirmButton = { Button({ val b = photo?.let { store.bitmap(it) }
-                val p = Project(name = name.ifBlank { "Проект" }, w = b?.width ?: 1080, h = b?.height ?: h, bg = bg,
-                    layers = if (b == null) emptyList() else listOf(Layer(image = photo!!, x = b.width / 2f, y = b.height / 2f)))
-                store.save(p); create = false; open(p) }) { Text("Создать") } })
+                Button({
+                    val b = photo?.let { store.bitmap(it) }
+                    val p = Project(name = name.ifBlank { "Проект" }, w = b?.width ?: 1080, h = b?.height ?: h, bg = bg,
+                        layers = if (b == null) emptyList() else listOf(Layer(image = photo!!, x = b.width / 2f, y = b.height / 2f)))
+                    store.save(p); create = false; open(p)
+                }, Modifier.fillMaxWidth()) { Text("Создать") }
+            }
+        }
     }
 }
