@@ -153,6 +153,19 @@ class Store(private val c: Context) {
         }
     }
 
+    fun render(p: Project): Bitmap {
+        val b = Bitmap.createBitmap(p.w, p.h, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b); cv.drawColor(p.bg); draw(cv, p)
+        return b
+    }
+
+    fun cropped(name: String, r: RectF): String {
+        val src = bitmap(name)!!
+        val x = r.left.toInt().coerceIn(0, src.width - 1); val y = r.top.toInt().coerceIn(0, src.height - 1)
+        val w = r.width().toInt().coerceIn(1, src.width - x); val h = r.height().toInt().coerceIn(1, src.height - y)
+        return if (w == src.width && h == src.height) name else savePng(Bitmap.createBitmap(src, x, y, w, h))
+    }
+
     // цвет точки холста для пипетки
     fun colorAt(p: Project, x: Float, y: Float): Int {
         val b = Bitmap.createBitmap(p.w, p.h, Bitmap.Config.ARGB_8888)

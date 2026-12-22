@@ -125,21 +125,14 @@ fun Cutout(store: Store, layer: Layer, done: (Layer) -> Unit, cancel: () -> Unit
 }
 
 @Composable
-fun Crop(store: Store, layer: Layer, done: (Layer) -> Unit, cancel: () -> Unit) {
-    val b = remember { store.bitmap(layer.image)!! }
+fun Crop(b: Bitmap, done: (RectF) -> Unit, cancel: () -> Unit) {
     var r by remember { mutableStateOf(RectF(0f, 0f, b.width.toFloat(), b.height.toFloat())) }
     BackHandler(onBack = cancel)
-    fun cut(name: String): String {
-        val src = store.bitmap(name)!!
-        val x = r.left.toInt().coerceIn(0, src.width - 1); val y = r.top.toInt().coerceIn(0, src.height - 1)
-        return store.savePng(Bitmap.createBitmap(src, x, y,
-            r.width().toInt().coerceIn(1, src.width - x), r.height().toInt().coerceIn(1, src.height - y)))
-    }
-    Surface {
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), Arrangement.spacedBy(12.dp)) {
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.systemBarsPadding().padding(24.dp), Arrangement.spacedBy(12.dp)) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
                 val ratio = b.width.toFloat() / b.height
-                Canvas(Modifier.aspectRatio(ratio, maxWidth / maxHeight > ratio).pointerInput(Unit) {
+                Canvas(Modifier.aspectRatio(ratio, maxWidth / maxHeight > ratio).background(Color.Gray).pointerInput(Unit) {
                     awaitEachGesture {
                         var c = awaitFirstDown()
                         val k = b.width.toFloat() / size.width
@@ -148,8 +141,8 @@ fun Crop(store: Store, layer: Layer, done: (Layer) -> Unit, cancel: () -> Unit) 
                             val x = (c.position.x * k).coerceIn(0f, b.width.toFloat())
                             val y = (c.position.y * k).coerceIn(0f, b.height.toFloat())
                             r = RectF(r).apply {
-                                if (left) this.left = minOf(x, right - 1) else right = maxOf(x, this.left + 1)
-                                if (top) this.top = minOf(y, bottom - 1) else bottom = maxOf(y, this.top + 1)
+                                if (left) this.left = minOf(x, right - 16).coerceAtLeast(0f) else right = maxOf(x, this.left + 16).coerceAtMost(b.width.toFloat())
+                                if (top) this.top = minOf(y, bottom - 16).coerceAtLeast(0f) else bottom = maxOf(y, this.top + 16).coerceAtMost(b.height.toFloat())
                             }
                             c.consume()
                             c = awaitPointerEvent().changes.firstOrNull { it.id == c.id } ?: break
@@ -164,16 +157,10 @@ fun Crop(store: Store, layer: Layer, done: (Layer) -> Unit, cancel: () -> Unit) 
                         .forEach { drawCircle(Color(0xFF7F67BE), 10.dp.toPx(), it) }
                 }
             }
+            Text("${r.width().toInt()} × ${r.height().toInt()}")
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 TextButton(cancel) { Text("Отмена") }
-                Button({
-                    val dx = (r.centerX() - b.width / 2f) * layer.scale * layer.sx
-                    val dy = (r.centerY() - b.height / 2f) * layer.scale * layer.sy
-                    val a = Math.toRadians(layer.angle.toDouble())
-                    done(layer.copy(image = cut(layer.image), orig = if (layer.orig.isEmpty()) "" else cut(layer.orig),
-                        x = layer.x + (dx * kotlin.math.cos(a) - dy * kotlin.math.sin(a)).toFloat(),
-                        y = layer.y + (dx * kotlin.math.sin(a) + dy * kotlin.math.cos(a)).toFloat()))
-                }) { Text("Обрезать") }
+                Button({ done(r) }) { Text("Готово") }
             }
         }
     }

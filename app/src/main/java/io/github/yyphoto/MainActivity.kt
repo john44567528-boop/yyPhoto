@@ -20,6 +20,8 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlin.math.*
 
 val colors = listOf(0, -1, 0xFF000000.toInt(), 0xFFEADDFF.toInt(), 0xFFB3261E.toInt(),
@@ -101,14 +103,20 @@ fun Home(store: Store, open: (Project) -> Unit) {
         var bg by remember { mutableIntStateOf(-1) }
         var h by remember { mutableIntStateOf(1080) }
         var photo by remember { mutableStateOf<String?>(null) }
+        var raw by remember { mutableStateOf<String?>(null) }
         val scope = rememberCoroutineScope()
         val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
             if (uri != null) scope.launch {
-                photo = withContext(Dispatchers.IO) { runCatching { store.import(uri) }.getOrNull() }
-                if (photo != null) bg = 0
+                val name = withContext(Dispatchers.IO) { runCatching { store.import(uri) }.getOrNull() }
+                if (name != null && store.bitmap(name) != null) raw = name
             }
         }
-        AlertDialog({ create = false }, title = { Text("Новый проект") },
+        raw?.let { name ->
+            Dialog({ raw = null }, DialogProperties(usePlatformDefaultWidth = false)) {
+                Crop(store.bitmap(name)!!, { r -> photo = store.cropped(name, r); bg = 0; raw = null }) { raw = null }
+            }
+        }
+        if (raw == null) AlertDialog({ create = false }, title = { Text("Новый проект") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(name, { name = it }, singleLine = true, shape = MaterialTheme.shapes.large)
                 OutlinedButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) { Text(if (photo == null) "Выбрать фото" else "Фото выбрано ✓") }

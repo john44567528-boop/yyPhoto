@@ -45,6 +45,7 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
     var z by remember { mutableFloatStateOf(1f) }
     var off by remember { mutableStateOf(Offset.Zero) }
     var menu by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<String?>(null) }
     var p by remember { mutableStateOf(initial) }
     var sel by remember { mutableIntStateOf(-1) }
     var textDialog by remember { mutableStateOf(false) }
@@ -59,9 +60,7 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             val name = withContext(Dispatchers.IO) { runCatching { store.import(uri) }.getOrNull() }
-            val b = name?.let { store.bitmap(it) }
-            if (b == null) toast("Не удалось открыть фото")
-            else add(Layer(image = name, x = p.w / 2f, y = p.h / 2f, scale = min(p.w.toFloat() / b.width, p.h.toFloat() / b.height)))
+            if (name == null || store.bitmap(name) == null) toast("Не удалось открыть фото") else pending = name
         }
     }
     var history by remember { mutableStateOf(listOf(initial)) }
@@ -83,8 +82,22 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
         Cutout(store, target, { done -> edit { done }; cut = false }) { cut = false }
         return
     }
-    if (crop && target != null && target.image.isNotEmpty()) {
-        Crop(store, target, { done -> edit { done }; crop = false }) { crop = false }
+    if (crop) {
+        val shot = remember { store.render(p) }
+        Crop(shot, { r ->
+            p = p.copy(w = r.width().toInt().coerceAtLeast(16), h = r.height().toInt().coerceAtLeast(16),
+                layers = p.layers.map { it.copy(x = it.x - r.left, y = it.y - r.top) })
+            sel = -1; z = 1f; off = Offset.Zero; crop = false
+        }) { crop = false }
+        return
+    }
+    val name = pending
+    if (name != null) {
+        Crop(store.bitmap(name)!!, { r ->
+            val cut = store.cropped(name, r); val b = store.bitmap(cut)!!
+            add(Layer(image = cut, x = p.w / 2f, y = p.h / 2f, scale = min(p.w.toFloat() / b.width, p.h.toFloat() / b.height)))
+            pending = null
+        }) { pending = null }
         return
     }
     fun stroke(q: List<Offset>): Layer {
@@ -136,7 +149,7 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
                                     add(Layer(shape = i + 1, x = p.w / 2f, y = p.h / 2f, color = 0xFF6750A4.toInt())); menu = false }) }
                             }
                         }
-                        IconButton({ if (p.layers.getOrNull(sel)?.image.isNullOrEmpty()) toast("Сначала выберите фото") else crop = true }) { Icon(Icons.Default.Crop, "Обрезать") }
+                        IconButton({ crop = true }) { Icon(Icons.Default.Crop, "Обрезать холст") }
                         FilledTonalIconButton({ if (p.layers.getOrNull(sel)?.image.isNullOrEmpty()) toast("Сначала выберите фото") else cut = true }) { Icon(Icons.Default.ContentCut, "Вырезать фон") }
                         IconButton({ if (sel in p.layers.indices) { val l = p.layers[sel]
                             p = p.copy(layers = p.layers - l + l); sel = p.layers.lastIndex } }) { Icon(Icons.Default.FlipToFront, "Наверх") }
