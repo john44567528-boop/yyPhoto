@@ -23,10 +23,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlin.math.*
 
+private val handles = listOf(-1f, 0f, 1f).flatMap { x -> listOf(-1f, 0f, 1f).map { Offset(x, it) } } - Offset.Zero
+
 @Composable
-fun Editor(store: Store, initial: Project, close: () -> Unit) {
+fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit) {
+    var cut by remember { mutableStateOf(startCut) }
     var p by remember { mutableStateOf(initial) }
-    var sel by remember { mutableIntStateOf(-1) }
+    var sel by remember { mutableIntStateOf(if (startCut) 0 else -1) }
     var textDialog by remember { mutableStateOf(false) }
     var export by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -45,6 +48,11 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
         }
     }
     LaunchedEffect(p) { delay(300); store.save(p) }
+    val target = p.layers.getOrNull(sel)
+    if (cut && target != null && target.image.isNotEmpty()) {
+        Cutout(store, target, { done -> edit { done }; cut = false }) { cut = false }
+        return
+    }
     val back = { store.save(p); close() }
     BackHandler(onBack = back)
 
@@ -56,11 +64,16 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
             Surface(tonalElevation = 3.dp, shape = MaterialTheme.shapes.extraLarge) {
                 Column(Modifier.navigationBarsPadding().padding(12.dp).fillMaxWidth()) {
                     p.layers.getOrNull(sel)?.let { l ->
-                        if (l.image.isEmpty()) Swatches(l.color, colors.drop(1)) { c -> edit { it.copy(color = c) } }
+                        if (l.image.isEmpty()) {
+                            Chips(fonts.mapIndexed { i, f -> f.first to i }, l.font) { v -> edit { it.copy(font = v) } }
+                            Chips(effects.mapIndexed { i, n -> n to i }, l.fx) { v -> edit { it.copy(fx = v) } }
+                            Swatches(l.color, colors.drop(1)) { c -> edit { it.copy(color = c) } }
+                        }
                     }
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
                         FilledTonalIconButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) { Icon(Icons.Default.AddPhotoAlternate, "Фото") }
                         FilledTonalIconButton({ textDialog = true }) { Icon(Icons.Default.TextFields, "Текст") }
+                        FilledTonalIconButton({ if (p.layers.getOrNull(sel)?.image.isNullOrEmpty()) toast("Сначала выберите фото") else cut = true }) { Icon(Icons.Default.ContentCut, "Вырезать фон") }
                         IconButton({ if (sel in p.layers.indices) { val l = p.layers[sel]
                             p = p.copy(layers = p.layers - l + l); sel = p.layers.lastIndex } }) { Icon(Icons.Default.FlipToFront, "Наверх") }
                         IconButton({ if (sel in p.layers.indices) {
@@ -74,21 +87,43 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
             val wide = maxWidth / maxHeight > p.w.toFloat() / p.h
             Canvas(Modifier.aspectRatio(p.w.toFloat() / p.h, wide)
                 .pointerInput(Unit) {
-                    detectTapGestures { o ->
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
                         val k = p.w.toFloat() / size.width
-                        sel = p.layers.indexOfLast { l ->
-                            val (w, h) = store.size(l)
+                        fun local(l: Layer, o: Offset): Offset {
                             val a = -l.angle * PI.toFloat() / 180
                             val dx = o.x * k - l.x; val dy = o.y * k - l.y
-                            abs(dx * cos(a) - dy * sin(a)) <= w * l.scale / 2 && abs(dx * sin(a) + dy * cos(a)) <= h * l.scale / 2
+                            return Offset(dx * cos(a) - dy * sin(a), dx * sin(a) + dy * cos(a))
                         }
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, turn ->
-                        val k = p.w.toFloat() / size.width
-                        edit { it.copy(x = it.x + pan.x * k, y = it.y + pan.y * k,
-                            scale = (it.scale * zoom).coerceIn(0.05f, 20f), angle = it.angle + turn) }
+                        fun inside(l: Layer): Boolean {
+                            val (w, h) = store.size(l); val q = local(l, down.position)
+                            return abs(q.x) <= w * l.scale * l.sx / 2 && abs(q.y) <= h * l.scale * l.sy / 2
+                        }
+                        val handle = p.layers.getOrNull(sel)?.let { l ->
+                            val (w, h) = store.size(l); val q = local(l, down.position)
+                            handles.minByOrNull { (q - Offset(it.x * w * l.scale * l.sx / 2, it.y * h * l.scale * l.sy / 2)).getDistance() }
+                                ?.takeIf { (q - Offset(it.x * w * l.scale * l.sx / 2, it.y * h * l.scale * l.sy / 2)).getDistance() < 24.dp.toPx() * k }
+                        }
+                        if (handle == null && p.layers.getOrNull(sel)?.let { inside(it) } != true)
+                            sel = p.layers.indexOfLast { inside(it) }
+                        do {
+                            val e = awaitPointerEvent()
+                            val c = e.changes.firstOrNull { it.pressed } ?: break
+                            if (handle != null) edit { l ->
+                                val (w, h) = store.size(l); val q = local(l, c.position)
+                                when {
+                                    handle.x != 0f && handle.y != 0f -> l.copy(scale = (l.scale * q.getDistance() /
+                                        Offset(w * l.scale * l.sx / 2, h * l.scale * l.sy / 2).getDistance().coerceAtLeast(1f)).coerceIn(0.05f, 20f))
+                                    handle.x != 0f -> l.copy(sx = (abs(q.x) * 2 / (w * l.scale)).coerceIn(0.05f, 20f))
+                                    else -> l.copy(sy = (abs(q.y) * 2 / (h * l.scale)).coerceIn(0.05f, 20f))
+                                }
+                            } else {
+                                val pan = e.calculatePan(); val zoom = e.calculateZoom(); val turn = e.calculateRotation()
+                                edit { it.copy(x = it.x + pan.x * k, y = it.y + pan.y * k,
+                                    scale = (it.scale * zoom).coerceIn(0.05f, 20f), angle = it.angle + turn) }
+                            }
+                            e.changes.forEach { it.consume() }
+                        } while (e.changes.any { it.pressed })
                     }
                 }) {
                 val k = size.width / p.w
@@ -105,9 +140,10 @@ fun Editor(store: Store, initial: Project, close: () -> Unit) {
                     p.layers.getOrNull(sel)?.let { l ->
                         val (w, h) = store.size(l)
                         val center = Offset(l.x * k, l.y * k)
-                        val box = Size(w * l.scale * k, h * l.scale * k)
+                        val box = Size(w * l.scale * l.sx * k, h * l.scale * l.sy * k)
                         rotate(l.angle, center) {
                             drawRect(Color(0xFF7F67BE), center - Offset(box.width / 2, box.height / 2), box, style = Stroke(2.dp.toPx()))
+                            handles.forEach { drawCircle(Color(0xFF7F67BE), 7.dp.toPx(), center + Offset(it.x * box.width / 2, it.y * box.height / 2)) }
                         }
                     }
                 }

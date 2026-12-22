@@ -4,6 +4,9 @@ package io.github.yyphoto
 import android.os.*
 import androidx.activity.*
 import androidx.activity.compose.*
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import kotlinx.coroutines.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -44,7 +47,8 @@ class MainActivity : ComponentActivity() {
             } else if (dark) darkColorScheme() else lightColorScheme()
             MaterialTheme(scheme) {
                 var open by remember { mutableStateOf<Project?>(null) }
-                open?.let { Editor(store, it) { open = null } } ?: Home(store) { open = it }
+                var cut by remember { mutableStateOf(false) }
+                open?.let { Editor(store, it, cut) { open = null } } ?: Home(store) { p, c -> cut = c; open = p }
             }
         }
     }
@@ -64,24 +68,40 @@ fun Swatches(selected: Int, list: List<Int> = colors, pick: (Int) -> Unit) =
 
 @Composable
 fun <T> Chips(items: List<Pair<String, T>>, value: T, pick: (T) -> Unit) =
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
         items.forEach { (n, v) -> FilterChip(v == value, { pick(v) }, { Text(n) }) }
     }
 
 @Composable
-fun Home(store: Store, open: (Project) -> Unit) {
+fun Home(store: Store, open: (Project, Boolean) -> Unit) {
+    var cutting by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val name = withContext(Dispatchers.IO) { runCatching { store.import(uri) }.getOrNull() } ?: return@launch
+            val b = store.bitmap(name) ?: return@launch
+            val p = Project(name = if (cutting) "Вырезка" else "Фото", w = b.width, h = b.height, bg = 0,
+                layers = listOf(Layer(image = name, x = b.width / 2f, y = b.height / 2f)))
+            store.save(p); open(p, cutting)
+        }
+    }
+    fun pick(cut: Boolean) { cutting = cut; picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
     var list by remember { mutableStateOf(store.all()) }
     var create by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<Project?>(null) }
     Scaffold(
         topBar = { LargeTopAppBar({ Text("yyPhoto") }) },
-        floatingActionButton = { LargeFloatingActionButton({ create = true }, shape = Cookie) { Icon(Icons.Default.Add, "Новый проект") } }
+        floatingActionButton = { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SmallFloatingActionButton({ pick(true) }) { Icon(Icons.Default.ContentCut, "Вырезать фон") }
+            SmallFloatingActionButton({ pick(false) }) { Icon(Icons.Default.Image, "Проект из фото") }
+            LargeFloatingActionButton({ create = true }, shape = Cookie) { Icon(Icons.Default.Add, "Новый проект") }
+        } }
     ) { pad ->
         LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.padding(pad).fillMaxSize(),
             contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list, key = { it.id }) { p ->
-                Surface(Modifier.aspectRatio(1f).combinedClickable(onLongClick = { remove = p }) { open(p) },
+                Surface(Modifier.aspectRatio(1f).combinedClickable(onLongClick = { remove = p }) { open(p, false) },
                     MaterialTheme.shapes.extraLarge, MaterialTheme.colorScheme.secondaryContainer) {
                     Box(Modifier.padding(20.dp), Alignment.BottomStart) { Text(p.name, style = MaterialTheme.typography.titleMedium) }
                 }
@@ -104,6 +124,6 @@ fun Home(store: Store, open: (Project) -> Unit) {
                 Swatches(bg) { bg = it }
             } },
             confirmButton = { Button({ val p = Project(name = name.ifBlank { "Проект" }, w = 1080, h = h, bg = bg)
-                store.save(p); create = false; open(p) }) { Text("Создать") } })
+                store.save(p); create = false; open(p, false) }) { Text("Создать") } })
     }
 }
