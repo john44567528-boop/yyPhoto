@@ -74,7 +74,9 @@ fun AppTheme(prefs: Prefs, dark: Boolean, content: @Composable () -> Unit) {
         t.titleLarge.copy(fontFamily = matrix), t.titleMedium.copy(fontFamily = matrix), t.titleSmall.copy(fontFamily = matrix),
         t.bodyLarge.copy(fontFamily = matrix), t.bodyMedium.copy(fontFamily = matrix), t.bodySmall.copy(fontFamily = matrix),
         t.labelLarge.copy(fontFamily = matrix), t.labelMedium.copy(fontFamily = matrix), t.labelSmall.copy(fontFamily = matrix))
-    MaterialTheme(colorScheme = scheme, typography = type, content = content)
+    CompositionLocalProvider(LocalDots provides prefs.nothing) {
+        MaterialTheme(colorScheme = scheme, typography = type, content = content)
+    }
 }
 
 @Composable

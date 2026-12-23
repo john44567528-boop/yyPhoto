@@ -125,7 +125,7 @@ fun Home(store: Store, prefs: Prefs, change: (Prefs) -> Unit, open: (Project, Bo
     if (create) {
         var name by remember { mutableStateOf("Проект ${list.size + 1}") }
         var bg by remember { mutableIntStateOf(-1) }
-        var h by remember { mutableIntStateOf(1080) }
+        var format by remember { mutableIntStateOf(0) }
         var photo by remember { mutableStateOf<String?>(null) }
         var raw by remember { mutableStateOf<String?>(null) }
         val scope = rememberCoroutineScope()
@@ -141,15 +141,15 @@ fun Home(store: Store, prefs: Prefs, change: (Prefs) -> Unit, open: (Project, Bo
             }
         }
         if (raw == null) ModalBottomSheet({ create = false }) {
-            Column(Modifier.padding(24.dp).fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp).fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
                 Text("Новый проект", style = MaterialTheme.typography.headlineSmall)
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Название") }, singleLine = true, shape = MaterialTheme.shapes.large)
+                RoundField(name, { name = it }, label = "Название")
                 FilledTonalButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Modifier.fillMaxWidth()) { Text(if (photo == null) "Выбрать фото" else "Фото выбрано ✓") }
-                if (photo == null) Chips(listOf("1:1" to 1080, "4:5" to 1350, "9:16" to 1920), h) { h = it }
+                if (photo == null) FormatPicker(format) { format = it }
                 Swatches(bg) { bg = it }
                 Button({
                     val b = photo?.let { store.bitmap(it) }
-                    val p = Project(name = name.ifBlank { "Проект" }, w = b?.width ?: 1080, h = b?.height ?: h, bg = bg,
+                    val p = Project(name = name.ifBlank { "Проект" }, w = b?.width ?: formats[format].second.first, h = b?.height ?: formats[format].second.second, bg = bg,
                         layers = if (b == null) emptyList() else listOf(Layer(image = photo!!, x = b.width / 2f, y = b.height / 2f)))
                     store.save(p); create = false; open(p, false)
                 }, Modifier.fillMaxWidth()) { Text("Создать") }

@@ -379,7 +379,7 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
         ModalBottomSheet(dismiss) {
             Column(Modifier.padding(24.dp).fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
                 Text("Текст", style = MaterialTheme.typography.headlineSmall)
-                OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, shape = MaterialTheme.shapes.large)
+                RoundField(t, { t = it }, label = "Введите текст", lines = 2)
                 Button({
                     if (t.isNotBlank()) {
                         if (editing) edit { it.copy(text = t.trim()) } else add(Layer(text = t.trim(), x = p.w / 2f, y = p.h / 2f))
@@ -414,7 +414,7 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
     renaming?.let { n ->
         var t by remember(n) { mutableStateOf(p.layers.getOrNull(n)?.let { title(it) } ?: "") }
         AlertDialog({ renaming = null }, title = { Text("Название слоя") },
-            text = { OutlinedTextField(t, { t = it }, singleLine = true, shape = MaterialTheme.shapes.large) },
+            text = { RoundField(t, { t = it }) },
             confirmButton = { Button({
                 p = p.copy(layers = p.layers.mapIndexed { i, l -> if (i == n) l.copy(name = t.trim()) else l })
                 renaming = null
