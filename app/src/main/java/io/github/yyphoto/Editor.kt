@@ -198,6 +198,11 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
                             Text("Прозрачность", style = MaterialTheme.typography.labelMedium)
                             Slider(1f - l.alpha, { v -> edit { it.copy(alpha = 1f - v) } }, Modifier.weight(1f), valueRange = 0f..0.95f)
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(l.flipX, { edit { it.copy(flipX = !it.flipX) } }, { Text("⇆ Отразить") })
+                            FilterChip(l.flipY, { edit { it.copy(flipY = !it.flipY) } }, { Text("⇅ Отразить") })
+                        }
+                        if (l.image.isNotEmpty()) Chips(masks.mapIndexed { i, n -> n to i }, l.mask) { v -> edit { it.copy(mask = v) } }
                         if (l.image.isEmpty() && l.shape == 0) {
                             FilledTonalButton({ editing = true; textDialog = true }) { Text("Изменить текст") }
                             Chips(listOf("Слева" to 0, "Центр" to 1, "Справа" to 2), l.align) { v -> edit { it.copy(align = v) } }

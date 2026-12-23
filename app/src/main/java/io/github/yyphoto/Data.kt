@@ -12,7 +12,10 @@ import kotlin.math.abs
 data class Layer(val text: String = "", val image: String = "", val x: Float, val y: Float,
     val scale: Float = 1f, val angle: Float = 0f, val color: Int = Color.BLACK,
     val sx: Float = 1f, val sy: Float = 1f, val orig: String = "", val font: Int = 0, val fx: Int = 0,
-    val shape: Int = 0, val name: String = "", val align: Int = 1, val alpha: Float = 1f)
+    val shape: Int = 0, val name: String = "", val align: Int = 1, val alpha: Float = 1f,
+    val flipX: Boolean = false, val flipY: Boolean = false, val mask: Int = 0)
+
+val masks = listOf("Без формы", "Круг", "Сердце", "Звезда", "Скруглённое")
 
 val params = listOf("Экспозиция", "Яркость", "Контраст", "Насыщенность", "Тепло", "Оттенок", "Блёклость")
 
@@ -88,7 +91,7 @@ class Store(private val c: Context) {
             List(a.length()) { a.getJSONObject(it).run {
                 Layer(getString("t"), getString("i"), getDouble("x").toFloat(), getDouble("y").toFloat(),
                     getDouble("s").toFloat(), getDouble("a").toFloat(), getInt("c"),
-                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"), optString("n"), optInt("al", 1), optDouble("op", 1.0).toFloat())
+                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"), optString("n"), optInt("al", 1), optDouble("op", 1.0).toFloat(), optBoolean("fx"), optBoolean("fy"), optInt("m"))
             } }, o.optInt("fl"),
             o.optString("adj").split(',').mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 7 } ?: List(7) { 0f }, o.optInt("g"))
     }
@@ -97,7 +100,7 @@ class Store(private val c: Context) {
         val a = JSONArray()
         p.layers.forEach { a.put(JSONObject().put("t", it.text).put("i", it.image).put("x", it.x).put("y", it.y)
             .put("s", it.scale).put("a", it.angle).put("c", it.color)
-            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape).put("n", it.name).put("al", it.align).put("op", it.alpha)) }
+            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape).put("n", it.name).put("al", it.align).put("op", it.alpha).put("fx", it.flipX).put("fy", it.flipY).put("m", it.mask)) }
         File(dir, "${p.id}.json").writeText(JSONObject().put("name", p.name).put("w", p.w).put("h", p.h)
             .put("bg", p.bg).put("g", p.grad).put("fl", p.filter).put("adj", p.adj.joinToString(",")).put("layers", a).toString())
     }
@@ -147,6 +150,33 @@ class Store(private val c: Context) {
         return result
     }
 
+    private fun drawMasked(cv: Canvas, b: Bitmap, mask: Int) {
+        val w = b.width / 2f; val h = b.height / 2f; val r = minOf(w, h)
+        val path = Path()
+        when (mask) {
+            1 -> path.addCircle(0f, 0f, r, Path.Direction.CW)
+            2 -> {
+                path.moveTo(0f, r * .9f)
+                path.cubicTo(-r * 1.5f, 0f, -r * .8f, -r * 1.2f, 0f, -r * .45f)
+                path.cubicTo(r * .8f, -r * 1.2f, r * 1.5f, 0f, 0f, r * .9f)
+            }
+            3 -> for (i in 0 until 10) {
+                val t = i * Math.PI / 5 - Math.PI / 2
+                val d = if (i % 2 == 0) r else r * .45f
+                val x = (d * kotlin.math.cos(t)).toFloat(); val y = (d * kotlin.math.sin(t)).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            else -> path.addRoundRect(-w, -h, w, h, r * .25f, r * .25f, Path.Direction.CW)
+        }
+        path.close()
+        // заливка самим фото даёт гладкие края
+        paint.shader = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            setLocalMatrix(Matrix().apply { setTranslate(-w, -h) })
+        }
+        cv.drawPath(path, paint)
+        paint.shader = null
+    }
+
     private fun isEraser(l: Layer) = l.shape == 100 && l.fx == 10
 
     // контур штриха ластика в координатах холста
@@ -156,7 +186,7 @@ class Store(private val c: Context) {
         val out = Path()
         Paint().apply { style = Paint.Style.STROKE; strokeWidth = l.font.toFloat(); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
             .getFillPath(line, out)
-        out.transform(Matrix().apply { setScale(l.scale * l.sx, l.scale * l.sy); postRotate(l.angle); postTranslate(l.x, l.y) })
+        out.transform(Matrix().apply { setScale(l.scale * l.sx * (if (l.flipX) -1 else 1), l.scale * l.sy * (if (l.flipY) -1 else 1)); postRotate(l.angle); postTranslate(l.x, l.y) })
         return out
     }
 
@@ -204,14 +234,15 @@ class Store(private val c: Context) {
                 cv.restoreToCount(count)
                 return@forEachIndexed
             }
-            cv.translate(l.x, l.y); cv.rotate(l.angle); cv.scale(l.scale * l.sx, l.scale * l.sy)
+            cv.translate(l.x, l.y); cv.rotate(l.angle); cv.scale(l.scale * l.sx * (if (l.flipX) -1 else 1), l.scale * l.sy * (if (l.flipY) -1 else 1))
             if (l.shape == 100) drawStroke(cv, l)
             else if (l.shape > 0) drawShape(cv, l)
             else if (l.image.isEmpty()) {
                 drawText(cv, l)
             } else bitmap(l.image)?.let {
                 paint.color = Color.BLACK
-                cv.drawBitmap(it, -it.width / 2f, -it.height / 2f, paint)
+                if (l.mask == 0) cv.drawBitmap(it, -it.width / 2f, -it.height / 2f, paint)
+                else drawMasked(cv, it, l.mask)
             }
             cv.restoreToCount(count)
         }
