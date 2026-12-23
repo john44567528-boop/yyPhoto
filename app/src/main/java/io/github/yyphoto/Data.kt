@@ -48,12 +48,12 @@ private fun colorFilter(p: Project): ColorFilter? {
     return ColorMatrixColorFilter(m)
 }
 
-val brushes = listOf("Ручка", "Маркер", "Неон", "Пунктир", "Спрей", "Карандаш", "Перо", "Радуга", "Точки", "Звёзды")
+val brushes = listOf("Ручка", "Маркер", "Неон", "Пунктир", "Спрей", "Карандаш", "Перо", "Радуга", "Точки", "Звёзды", "Ластик")
 val shapes = listOf("Квадрат", "Круг", "Скруглённый", "Треугольник", "Звезда", "Печенька",
     "Стрелка", "Двойная стрелка", "Тонкая стрелка", "Шеврон", "Изогнутая стрелка")
 
 val fonts = listOf("Обычный" to "sans-serif", "Жирный" to "sans-serif-black", "Узкий" to "sans-serif-condensed",
-    "С засечками" to "serif", "Моно" to "monospace", "Капитель" to "sans-serif-smallcaps", "Рукопись" to "cursive", "Casual" to "casual")
+    "С засечками" to "serif", "Моно" to "monospace", "Капитель" to "sans-serif-smallcaps", "Minecraft" to "minecraft")
 val effects = listOf("Без", "Контур", "Тень", "Неон", "Плашка", "Дуга")
 
 data class Project(val id: String = UUID.randomUUID().toString(), val name: String,
@@ -107,7 +107,29 @@ class Store(private val c: Context) {
         return name
     }
 
-    private fun font(i: Int) = Typeface.create(fonts.getOrElse(i) { fonts[0] }.second, Typeface.NORMAL)
+    private val pixel by lazy {
+        val file = File(c.cacheDir, "text-font.ttf")
+        file.writeBytes(android.util.Base64.decode(FONT_BASE64, android.util.Base64.DEFAULT))
+        Typeface.createFromFile(file)
+    }
+
+    private fun font(i: Int): Typeface {
+        val family = fonts.getOrElse(i) { fonts[0] }.second
+        return if (family == "minecraft") pixel else Typeface.create(family, Typeface.NORMAL)
+    }
+
+    private fun isEraser(l: Layer) = l.shape == 100 && l.fx == 10
+
+    // контур штриха ластика в координатах холста
+    private fun outline(l: Layer): Path {
+        val q = points(l)
+        val line = Path().apply { moveTo(q[0].first, q[0].second); lineTo(q[0].first + 0.1f, q[0].second); q.forEach { lineTo(it.first, it.second) } }
+        val out = Path()
+        Paint().apply { style = Paint.Style.STROKE; strokeWidth = l.font.toFloat(); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+            .getFillPath(line, out)
+        out.transform(Matrix().apply { setScale(l.scale * l.sx, l.scale * l.sy); postRotate(l.angle); postTranslate(l.x, l.y) })
+        return out
+    }
 
     fun bitmap(name: String): Bitmap? = cache.get(name) ?: runCatching {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(File(images, name))) { d, info, _ ->
@@ -139,8 +161,12 @@ class Store(private val c: Context) {
         if (p.grad != 0) cv.drawRect(0f, 0f, p.w.toFloat(), p.h.toFloat(), Paint().apply {
             shader = LinearGradient(0f, 0f, 0f, p.h.toFloat(), p.bg, p.grad, Shader.TileMode.CLAMP)
         })
-        p.layers.forEach { l ->
+        val erasers = p.layers.mapIndexedNotNull { i, l -> if (isEraser(l)) i to outline(l) else null }
+        p.layers.forEachIndexed { index, l ->
+            if (isEraser(l)) return@forEachIndexed
             val count = cv.save()
+            // ластик стирает только рисунки, нанесённые раньше него
+            if (l.shape == 100) erasers.forEach { (i, path) -> if (i > index) cv.clipOutPath(path) }
             if (l.alpha < 1f) cv.saveLayerAlpha(null, (l.alpha * 255).toInt())
             cv.translate(l.x, l.y); cv.rotate(l.angle); cv.scale(l.scale * l.sx, l.scale * l.sy)
             if (l.shape == 100) drawStroke(cv, l)

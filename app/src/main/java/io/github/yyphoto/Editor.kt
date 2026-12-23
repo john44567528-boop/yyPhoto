@@ -134,7 +134,7 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
     fun title(l: Layer) = l.name.ifEmpty {
         when {
             l.image.isNotEmpty() -> "Фото"
-            l.shape == 100 -> "Штрих"
+            l.shape == 100 -> if (l.fx == 10) "Ластик" else "Штрих"
             l.shape > 0 -> shapes[l.shape - 1]
             else -> l.text
         }
@@ -302,7 +302,7 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
                     if (!multi) p = p.copy(layers = p.layers + stroke(points))
                     live = emptyList()
                 } else if (!moved && handle == null) {
-                    val hit = p.layers.indexOfLast { inside(it) }
+                    val hit = p.layers.indexOfLast { !(it.shape == 100 && it.fx == 10) && inside(it) }
                     sel = if (hit == sel) -1 else hit
                 }
             }
