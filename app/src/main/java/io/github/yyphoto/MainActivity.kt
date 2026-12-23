@@ -44,14 +44,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val store = Store(applicationContext)
         setContent {
-            val dark = isSystemInDarkTheme()
-            val scheme = if (Build.VERSION.SDK_INT >= 31) {
-                if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-            } else if (dark) darkColorScheme() else lightColorScheme()
-            MaterialTheme(scheme) {
-                var open by remember { mutableStateOf<Project?>(null) }
+            var prefs by remember { mutableStateOf(Prefs.load(this)) }
+            val dark = prefs.nothing || when (prefs.mode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+            LaunchedEffect(dark) {
+                val bar = SystemBarStyle.auto(0, 0) { dark }
+                enableEdgeToEdge(bar, bar)
+            }
+            AppTheme(prefs, dark) {
                 var cut by remember { mutableStateOf(false) }
-                open?.let { Editor(store, it, cut) { open = null } } ?: Home(store) { p, c -> cut = c; open = p }
+                open?.let { Editor(store, it, cut) { open = null } } ?: Home(store, prefs, { prefs = it; it.save(this) }) { p, c -> cut = c; open = p }
             }
         }
     }
@@ -76,7 +77,9 @@ fun <T> Chips(items: List<Pair<String, T>>, value: T, pick: (T) -> Unit) =
     }
 
 @Composable
-fun Home(store: Store, open: (Project, Boolean) -> Unit) {
+fun Home(store: Store, prefs: Prefs, change: (Prefs) -> Unit, open: (Project, Boolean) -> Unit) {
+    var settings by remember { mutableStateOf(false) }
+    if (settings) SettingsSheet(prefs, change) { settings = false }
     val cutScope = rememberCoroutineScope()
     val cutPicker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) cutScope.launch {
@@ -94,7 +97,7 @@ fun Home(store: Store, open: (Project, Boolean) -> Unit) {
         topBar = { LargeTopAppBar({ Column {
             Text("yyPhoto")
             Text("Долгое нажатие на проект удаляет его", style = MaterialTheme.typography.labelMedium)
-        } }) },
+        } }, actions = { IconButton({ settings = true }) { Icon(Icons.Default.Settings, "Настройки") } }) },
         floatingActionButton = { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ExtendedFloatingActionButton({ cutPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
                 containerColor = MaterialTheme.colorScheme.secondaryContainer) { Icon(Icons.Default.ContentCut, null); Spacer(Modifier.width(8.dp)); Text("Вырезать фон") }
