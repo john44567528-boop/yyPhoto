@@ -48,7 +48,19 @@ private fun colorFilter(p: Project): ColorFilter? {
     return ColorMatrixColorFilter(m)
 }
 
-val brushes = listOf("Ручка", "Маркер", "Неон", "Пунктир", "Спрей", "Карандаш", "Перо", "Радуга", "Точки", "Звёзды", "Ластик")
+val brushes = listOf("Ручка", "Маркер", "Неон", "Пунктир", "Спрей", "Карандаш", "Перо", "Радуга", "Точки", "Звёзды", "Ластик", "Размытие")
+// размытие через плавное уменьшение и увеличение, percent от 0 до 100
+fun blurred(src: Bitmap, percent: Float): Bitmap {
+    if (percent < 1f) return src
+    val f = 1 + percent / 100 * 31
+    val tw = (src.width / f).toInt().coerceAtLeast(2); val th = (src.height / f).toInt().coerceAtLeast(2)
+    var b = src
+    while (b.width / 2 > tw && b.height / 2 > th) b = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true)
+    b = Bitmap.createScaledBitmap(b, tw, th, true)
+    while (b.width * 2 < src.width && b.height * 2 < src.height) b = Bitmap.createScaledBitmap(b, b.width * 2, b.height * 2, true)
+    return Bitmap.createScaledBitmap(b, src.width, src.height, true)
+}
+
 val shapes = listOf("Квадрат", "Круг", "Скруглённый", "Треугольник", "Звезда", "Печенька",
     "Стрелка", "Двойная стрелка", "Тонкая стрелка", "Шеврон", "Изогнутая стрелка")
 
@@ -118,6 +130,23 @@ class Store(private val c: Context) {
         return if (family == "minecraft") pixel else Typeface.create(family, Typeface.NORMAL)
     }
 
+    private val behind = java.util.concurrent.ConcurrentHashMap<Project, Bitmap>()
+
+    // всё, что лежит под кистью размытия, в уменьшенном и размытом виде
+    private fun behind(p: Project, index: Int): Bitmap {
+        val key = p.copy(id = "", name = "", filter = 0, adj = List(7) { 0f },
+            layers = p.layers.take(index).filterNot { it.shape == 100 && (it.fx == 10 || it.fx == 11) })
+        behind[key]?.let { return it }
+        val small = Bitmap.createBitmap((key.w / 4).coerceAtLeast(2), (key.h / 4).coerceAtLeast(2), Bitmap.Config.ARGB_8888)
+        val cv = Canvas(small)
+        cv.scale(small.width.toFloat() / key.w, small.height.toFloat() / key.h)
+        cv.drawColor(key.bg); draw(cv, key)
+        val result = blurred(small, 18f)
+        if (behind.size > 3) behind.clear()
+        behind[key] = result
+        return result
+    }
+
     private fun isEraser(l: Layer) = l.shape == 100 && l.fx == 10
 
     // контур штриха ластика в координатах холста
@@ -168,6 +197,13 @@ class Store(private val c: Context) {
             // ластик стирает только рисунки, нанесённые раньше него
             if (l.shape == 100) erasers.forEach { (i, path) -> if (i > index) cv.clipOutPath(path) }
             if (l.alpha < 1f) cv.saveLayerAlpha(null, (l.alpha * 255).toInt())
+            if (l.shape == 100 && l.fx == 11) {
+                val source = behind(p, index)
+                cv.clipPath(outline(l))
+                cv.drawBitmap(source, null, RectF(0f, 0f, p.w.toFloat(), p.h.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+                cv.restoreToCount(count)
+                return@forEachIndexed
+            }
             cv.translate(l.x, l.y); cv.rotate(l.angle); cv.scale(l.scale * l.sx, l.scale * l.sy)
             if (l.shape == 100) drawStroke(cv, l)
             else if (l.shape > 0) drawShape(cv, l)
@@ -277,11 +313,11 @@ class Store(private val c: Context) {
         return b
     }
 
-    fun cropped(name: String, r: RectF): String {
+    fun cropped(name: String, r: RectF, blur: Float = 0f): String {
         val src = bitmap(name)!!
         val x = r.left.toInt().coerceIn(0, src.width - 1); val y = r.top.toInt().coerceIn(0, src.height - 1)
         val w = r.width().toInt().coerceIn(1, src.width - x); val h = r.height().toInt().coerceIn(1, src.height - y)
-        return if (w == src.width && h == src.height) name else savePng(Bitmap.createBitmap(src, x, y, w, h))
+        return if (w == src.width && h == src.height && blur < 1f) name else savePng(blurred(Bitmap.createBitmap(src, x, y, w, h), blur))
     }
 
     fun thumbnail(p: Project): Bitmap {

@@ -127,7 +127,9 @@ fun Cutout(store: Store, layer: Layer, done: (Layer) -> Unit, cancel: () -> Unit
 }
 
 @Composable
-fun Crop(b: Bitmap, done: (RectF) -> Unit, cancel: () -> Unit) {
+fun Crop(b: Bitmap, done: (RectF, Float) -> Unit, canBlur: Boolean = true, cancel: () -> Unit) {
+    var blur by remember { mutableFloatStateOf(0f) }
+    val shown = remember(blur.toInt()) { blurred(b, blur.toInt().toFloat()) }
     var r by remember { mutableStateOf(RectF(0f, 0f, b.width.toFloat(), b.height.toFloat())) }
     BackHandler(onBack = cancel)
     Surface(Modifier.fillMaxSize()) {
@@ -152,7 +154,7 @@ fun Crop(b: Bitmap, done: (RectF) -> Unit, cancel: () -> Unit) {
                     }
                 }) {
                     val k = size.width / b.width
-                    drawIntoCanvas { it.nativeCanvas.drawBitmap(b, null, RectF(0f, 0f, size.width, size.height), null) }
+                    drawIntoCanvas { it.nativeCanvas.drawBitmap(shown, null, RectF(0f, 0f, size.width, size.height), null) }
                     val at = Offset(r.left * k, r.top * k); val s = Size(r.width() * k, r.height() * k)
                     drawRect(Color(0xFF7F67BE), at, s, style = Stroke(3.dp.toPx()))
                     listOf(at, at + Offset(s.width, 0f), at + Offset(0f, s.height), at + Offset(s.width, s.height))
@@ -160,9 +162,13 @@ fun Crop(b: Bitmap, done: (RectF) -> Unit, cancel: () -> Unit) {
                 }
             }
             Text("Тяните углы рамки · ${r.width().toInt()} × ${r.height().toInt()}")
+            if (canBlur) {
+                Text("Размытие: ${blur.toInt()}%")
+                Slider(blur, { blur = it }, valueRange = 0f..100f)
+            }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 TextButton(cancel) { Text("Отмена") }
-                Button({ done(r) }) { Text("Готово") }
+                Button({ done(r, blur.toInt().toFloat()) }) { Text("Готово") }
             }
         }
     }

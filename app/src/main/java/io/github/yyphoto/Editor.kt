@@ -110,17 +110,17 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
     }
     if (crop) {
         val shot = remember { store.render(p) }
-        Crop(shot, { r ->
+        Crop(shot, { r, _ ->
             p = p.copy(w = r.width().toInt().coerceAtLeast(16), h = r.height().toInt().coerceAtLeast(16),
                 layers = p.layers.map { it.copy(x = it.x - r.left, y = it.y - r.top) })
             sel = -1; z = 1f; off = Offset.Zero; crop = false
-        }) { crop = false }
+        }, false) { crop = false }
         return
     }
     val name = pending
     if (name != null) {
-        Crop(store.bitmap(name)!!, { r ->
-            val cut = store.cropped(name, r); val b = store.bitmap(cut)!!
+        Crop(store.bitmap(name)!!, { r, blur ->
+            val cut = store.cropped(name, r, blur); val b = store.bitmap(cut)!!
             add(Layer(image = cut, x = p.w / 2f, y = p.h / 2f, scale = min(p.w.toFloat() / b.width, p.h.toFloat() / b.height)))
             pending = null
         }) { pending = null }
@@ -134,7 +134,7 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
     fun title(l: Layer) = l.name.ifEmpty {
         when {
             l.image.isNotEmpty() -> "Фото"
-            l.shape == 100 -> if (l.fx == 10) "Ластик" else "Штрих"
+            l.shape == 100 -> when (l.fx) { 10 -> "Ластик"; 11 -> "Размытие"; else -> "Штрих" }
             l.shape > 0 -> shapes[l.shape - 1]
             else -> l.text
         }

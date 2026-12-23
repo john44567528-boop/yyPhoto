@@ -137,7 +137,7 @@ fun Home(store: Store, prefs: Prefs, change: (Prefs) -> Unit, open: (Project, Bo
         }
         raw?.let { name ->
             Dialog({ raw = null }, DialogProperties(usePlatformDefaultWidth = false)) {
-                Crop(store.bitmap(name)!!, { r -> photo = store.cropped(name, r); bg = 0; raw = null }) { raw = null }
+                Crop(store.bitmap(name)!!, { r, blur -> photo = store.cropped(name, r, blur); bg = 0; raw = null }) { raw = null }
             }
         }
         if (raw == null) ModalBottomSheet({ create = false }) {
