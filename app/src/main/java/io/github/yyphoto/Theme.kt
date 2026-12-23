@@ -14,6 +14,12 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Palette
 
 data class Prefs(val accent: Int = 0, val mode: Int = 0, val nothing: Boolean = false) {
     fun save(c: Context) = c.getSharedPreferences("ui", 0).edit()
@@ -53,10 +59,13 @@ fun AppTheme(prefs: Prefs, dark: Boolean, content: @Composable () -> Unit) {
                 secondaryContainer = box, onSecondaryContainer = Color.Black)
         }
     }
-    // шрифт скачивается при сборке, без него будет моноширинный
+    // пиксельный шрифт из FontData.kt
     val matrix = remember {
-        runCatching { FontFamily(androidx.compose.ui.text.font.Typeface(Typeface.createFromAsset(c.assets, "matrix.ttf"))) }
-            .getOrDefault(FontFamily.Monospace)
+        runCatching {
+            val file = java.io.File(c.cacheDir, "matrix.ttf")
+            file.writeBytes(android.util.Base64.decode(FONT_BASE64, android.util.Base64.DEFAULT))
+            FontFamily(androidx.compose.ui.text.font.Typeface(Typeface.createFromFile(file)))
+        }.getOrDefault(FontFamily.Monospace)
     }
     val t = Typography()
     val type = if (!prefs.nothing) t else Typography(
@@ -72,22 +81,44 @@ fun AppTheme(prefs: Prefs, dark: Boolean, content: @Composable () -> Unit) {
 fun SettingsSheet(prefs: Prefs, change: (Prefs) -> Unit, close: () -> Unit) {
     val c = LocalContext.current
     val info = remember { c.packageManager.getPackageInfo(c.packageName, 0) }
-    ModalBottomSheet(close) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-            Text("Дизайн", style = MaterialTheme.typography.titleMedium)
-            Chips(listOf("Material 3" to false, "Nothing" to true), prefs.nothing) { change(prefs.copy(nothing = it)) }
-            if (!prefs.nothing) {
-                Text("Тема", style = MaterialTheme.typography.titleMedium)
-                Chips(listOf("Система" to 0, "Светлая" to 1, "Тёмная" to 2), prefs.mode) { change(prefs.copy(mode = it)) }
-                Text("Акцент", style = MaterialTheme.typography.titleMedium)
-                FilterChip(prefs.accent == 0, { change(prefs.copy(accent = 0)) }, { Text("Из обоев") })
-                Swatches(prefs.accent, listOf(0xFF6750A4, 0xFFB3261E, 0xFFE8710A, 0xFF386A20, 0xFF006A6A, 0xFF0061A4, 0xFF984061)
-                    .map { it.toInt() }) { change(prefs.copy(accent = it)) }
+    var section by remember { mutableStateOf<String?>(null) }
+    val back = { if (section == null) close() else { section = null }; Unit }
+    Dialog(back, DialogProperties(usePlatformDefaultWidth = false)) {
+        Scaffold(Modifier.fillMaxSize(), topBar = {
+            TopAppBar({ Text(section ?: "Настройки") },
+                navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } })
+        }) { pad ->
+            Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp).fillMaxWidth(),
+                Arrangement.spacedBy(12.dp)) {
+                when (section) {
+                    null -> {
+                        ListItem({ Text("Внешний вид") }, Modifier.clickable { section = "Внешний вид" },
+                            supportingContent = { Text("Дизайн, тема, акцент") },
+                            leadingContent = { Icon(Icons.Default.Palette, null) })
+                        ListItem({ Text("О приложении") }, Modifier.clickable { section = "О приложении" },
+                            supportingContent = { Text("Версия и автор") },
+                            leadingContent = { Icon(Icons.Default.Info, null) })
+                    }
+                    "Внешний вид" -> {
+                        Text("Дизайн", style = MaterialTheme.typography.titleMedium)
+                        Chips(listOf("Material 3" to false, "Nothing" to true), prefs.nothing) { change(prefs.copy(nothing = it)) }
+                        if (!prefs.nothing) {
+                            Text("Тема", style = MaterialTheme.typography.titleMedium)
+                            Chips(listOf("Система" to 0, "Светлая" to 1, "Тёмная" to 2), prefs.mode) { change(prefs.copy(mode = it)) }
+                            Text("Акцент", style = MaterialTheme.typography.titleMedium)
+                            FilterChip(prefs.accent == 0, { change(prefs.copy(accent = 0)) }, { Text("Из обоев") })
+                            Swatches(prefs.accent, listOf(0xFF6750A4, 0xFFB3261E, 0xFFE8710A, 0xFF386A20, 0xFF006A6A, 0xFF0061A4, 0xFF984061)
+                                .map { it.toInt() }) { change(prefs.copy(accent = it)) }
+                        }
+                    }
+                    else -> {
+                        Text("yyPhoto", style = MaterialTheme.typography.headlineMedium)
+                        Text("Версия 1.0.${info.longVersionCode}")
+                        Text("Автор: @kyyrick_tech")
+                        Text("Открытый код, лицензия MIT")
+                    }
+                }
             }
-            HorizontalDivider()
-            Text("О приложении", style = MaterialTheme.typography.titleMedium)
-            Text("yyPhoto · версия 1.0.${info.longVersionCode}")
-            Text("Автор: @kyyrick_tech")
         }
     }
 }

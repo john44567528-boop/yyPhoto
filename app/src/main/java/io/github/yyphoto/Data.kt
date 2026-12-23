@@ -12,7 +12,7 @@ import kotlin.math.abs
 data class Layer(val text: String = "", val image: String = "", val x: Float, val y: Float,
     val scale: Float = 1f, val angle: Float = 0f, val color: Int = Color.BLACK,
     val sx: Float = 1f, val sy: Float = 1f, val orig: String = "", val font: Int = 0, val fx: Int = 0,
-    val shape: Int = 0, val name: String = "")
+    val shape: Int = 0, val name: String = "", val align: Int = 1, val alpha: Float = 1f)
 
 val params = listOf("Экспозиция", "Яркость", "Контраст", "Насыщенность", "Тепло", "Оттенок", "Блёклость")
 
@@ -58,7 +58,7 @@ val effects = listOf("Без", "Контур", "Тень", "Неон", "Плаш
 
 data class Project(val id: String = UUID.randomUUID().toString(), val name: String,
     val w: Int, val h: Int, val bg: Int, val layers: List<Layer> = emptyList(),
-    val filter: Int = 0, val adj: List<Float> = List(7) { 0f })
+    val filter: Int = 0, val adj: List<Float> = List(7) { 0f }, val grad: Int = 0)
 
 class Store(private val c: Context) {
     private val dir = File(c.filesDir, "projects").apply { mkdirs() }
@@ -76,18 +76,18 @@ class Store(private val c: Context) {
             List(a.length()) { a.getJSONObject(it).run {
                 Layer(getString("t"), getString("i"), getDouble("x").toFloat(), getDouble("y").toFloat(),
                     getDouble("s").toFloat(), getDouble("a").toFloat(), getInt("c"),
-                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"), optString("n"))
+                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"), optString("n"), optInt("al", 1), optDouble("op", 1.0).toFloat())
             } }, o.optInt("fl"),
-            o.optString("adj").split(',').mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 7 } ?: List(7) { 0f })
+            o.optString("adj").split(',').mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 7 } ?: List(7) { 0f }, o.optInt("g"))
     }
 
     fun save(p: Project) {
         val a = JSONArray()
         p.layers.forEach { a.put(JSONObject().put("t", it.text).put("i", it.image).put("x", it.x).put("y", it.y)
             .put("s", it.scale).put("a", it.angle).put("c", it.color)
-            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape).put("n", it.name)) }
+            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape).put("n", it.name).put("al", it.align).put("op", it.alpha)) }
         File(dir, "${p.id}.json").writeText(JSONObject().put("name", p.name).put("w", p.w).put("h", p.h)
-            .put("bg", p.bg).put("fl", p.filter).put("adj", p.adj.joinToString(",")).put("layers", a).toString())
+            .put("bg", p.bg).put("g", p.grad).put("fl", p.filter).put("adj", p.adj.joinToString(",")).put("layers", a).toString())
     }
 
     fun delete(p: Project) {
@@ -125,7 +125,7 @@ class Store(private val c: Context) {
         if (l.shape == 100) points(l).let { q -> return (q.maxOf { abs(it.first) } * 2 + l.font) to (q.maxOf { abs(it.second) } * 2 + l.font) }
         if (l.shape > 0) return 300f to 300f
         if (l.image.isEmpty()) paint.typeface = font(l.font)
-        if (l.image.isEmpty()) return paint.measureText(l.text) + 48f to if (l.fx == 5) 280f else 140f
+        if (l.image.isEmpty()) return l.text.split('\n').let { t -> (t.maxOf { paint.measureText(it) } + 48f) to if (l.fx == 5) 280f else t.size * 120f + 20f }
         val b = bitmap(l.image) ?: return 0f to 0f
         return b.width.toFloat() to b.height.toFloat()
     }
@@ -136,8 +136,13 @@ class Store(private val c: Context) {
             cv.saveLayer(0f, 0f, p.w.toFloat(), p.h.toFloat(), Paint().apply { colorFilter = f })
             cv.drawRect(0f, 0f, p.w.toFloat(), p.h.toFloat(), Paint().apply { color = p.bg })
         }
+        if (p.grad != 0) cv.drawRect(0f, 0f, p.w.toFloat(), p.h.toFloat(), Paint().apply {
+            shader = LinearGradient(0f, 0f, 0f, p.h.toFloat(), p.bg, p.grad, Shader.TileMode.CLAMP)
+        })
         p.layers.forEach { l ->
-            cv.save(); cv.translate(l.x, l.y); cv.rotate(l.angle); cv.scale(l.scale * l.sx, l.scale * l.sy)
+            val count = cv.save()
+            if (l.alpha < 1f) cv.saveLayerAlpha(null, (l.alpha * 255).toInt())
+            cv.translate(l.x, l.y); cv.rotate(l.angle); cv.scale(l.scale * l.sx, l.scale * l.sy)
             if (l.shape == 100) drawStroke(cv, l)
             else if (l.shape > 0) drawShape(cv, l)
             else if (l.image.isEmpty()) {
@@ -146,7 +151,7 @@ class Store(private val c: Context) {
                 paint.color = Color.BLACK
                 cv.drawBitmap(it, -it.width / 2f, -it.height / 2f, paint)
             }
-            cv.restore()
+            cv.restoreToCount(count)
         }
         cv.restoreToCount(saved)
     }
@@ -271,25 +276,35 @@ class Store(private val c: Context) {
 
     private fun drawText(cv: Canvas, l: Layer) {
         paint.typeface = font(l.font)
-        val w = paint.measureText(l.text)
+        val lines = l.text.split('\n')
+        val w = lines.maxOf { paint.measureText(it) }
         val contrast = if (Color.luminance(l.color) > 0.5f) Color.BLACK else Color.WHITE
         paint.color = l.color
+        if (l.fx == 4) {
+            val h = lines.size * 60f + 10
+            cv.drawRoundRect(-w / 2 - 24, -h, w / 2 + 24, h, 36f, 36f, paint); paint.color = contrast
+        }
+        fun text() {
+            if (l.fx == 5) {
+                val arc = Path().apply { addArc(-w / 2, -60f, w / 2, 180f, 180f, 180f) }
+                cv.drawTextOnPath(lines.joinToString(" "), arc, 0f, 0f, paint)
+            } else lines.forEachIndexed { i, line ->
+                val side = (w - paint.measureText(line)) / 2
+                cv.drawText(line, (l.align - 1) * side, (i - (lines.size - 1) / 2f) * 120f + 34f, paint)
+            }
+        }
         when (l.fx) {
             1 -> { paint.style = Paint.Style.STROKE; paint.strokeWidth = 14f; paint.color = contrast
-                cv.drawText(l.text, 0f, 34f, paint); paint.style = Paint.Style.FILL; paint.color = l.color }
+                text(); paint.style = Paint.Style.FILL; paint.color = l.color }
             2 -> paint.setShadowLayer(8f, 8f, 8f, 0x99000000.toInt())
             3 -> paint.setShadowLayer(30f, 0f, 0f, l.color)
-            4 -> { cv.drawRoundRect(-w / 2 - 24, -70f, w / 2 + 24, 70f, 36f, 36f, paint); paint.color = contrast }
         }
-        if (l.fx == 5) {
-            val arc = Path().apply { addArc(-w / 2, -60f, w / 2, 180f, 180f, 180f) }
-            cv.drawTextOnPath(l.text, arc, 0f, 0f, paint)
-        } else cv.drawText(l.text, 0f, 34f, paint)
-        if (l.fx == 3) { paint.color = Color.WHITE; cv.drawText(l.text, 0f, 34f, paint) }
+        text()
+        if (l.fx == 3) { paint.color = Color.WHITE; text() }
         paint.clearShadowLayer()
     }
 
-    fun export(p: Project, png: Boolean, quality: Int, k: Float) {
+    fun export(p: Project, png: Boolean, quality: Int, k: Float): Uri {
         val out = Bitmap.createBitmap((p.w * k).toInt(), (p.h * k).toInt(), Bitmap.Config.ARGB_8888)
         val cv = Canvas(out)
         if (!png) cv.drawColor(Color.WHITE)
@@ -304,5 +319,6 @@ class Store(private val c: Context) {
             check(out.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, quality, it))
         }
         out.recycle()
+        return uri
     }
 }
