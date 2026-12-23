@@ -39,6 +39,23 @@ val Cookie = GenericShape { s, _ ->
 }
 
 class MainActivity : ComponentActivity() {
+    // значок на рабочем столе меняется после выхода из приложения, чтобы его не закрыло во время работы
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        val nothing = Prefs.load(this).nothing
+        fun set(name: String, on: Boolean) {
+            val part = android.content.ComponentName(this, "io.github.yyphoto.$name")
+            val state = if (on) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            if (packageManager.getComponentEnabledSetting(part) != state)
+                packageManager.setComponentEnabledSetting(part, state, android.content.pm.PackageManager.DONT_KILL_APP)
+        }
+        // сначала включаем новый значок, потом выключаем старый
+        set(if (nothing) "IconNothing" else "IconMaterial", true)
+        set(if (nothing) "IconMaterial" else "IconNothing", false)
+    }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         enableEdgeToEdge()
