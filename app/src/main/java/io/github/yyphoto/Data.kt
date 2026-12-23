@@ -12,7 +12,7 @@ import kotlin.math.abs
 data class Layer(val text: String = "", val image: String = "", val x: Float, val y: Float,
     val scale: Float = 1f, val angle: Float = 0f, val color: Int = Color.BLACK,
     val sx: Float = 1f, val sy: Float = 1f, val orig: String = "", val font: Int = 0, val fx: Int = 0,
-    val shape: Int = 0)
+    val shape: Int = 0, val name: String = "")
 
 val params = listOf("Экспозиция", "Яркость", "Контраст", "Насыщенность", "Тепло", "Оттенок", "Блёклость")
 
@@ -76,7 +76,7 @@ class Store(private val c: Context) {
             List(a.length()) { a.getJSONObject(it).run {
                 Layer(getString("t"), getString("i"), getDouble("x").toFloat(), getDouble("y").toFloat(),
                     getDouble("s").toFloat(), getDouble("a").toFloat(), getInt("c"),
-                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"))
+                    optDouble("sx", 1.0).toFloat(), optDouble("sy", 1.0).toFloat(), optString("o"), optInt("f"), optInt("e"), optInt("sh"), optString("n"))
             } }, o.optInt("fl"),
             o.optString("adj").split(',').mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 7 } ?: List(7) { 0f })
     }
@@ -85,7 +85,7 @@ class Store(private val c: Context) {
         val a = JSONArray()
         p.layers.forEach { a.put(JSONObject().put("t", it.text).put("i", it.image).put("x", it.x).put("y", it.y)
             .put("s", it.scale).put("a", it.angle).put("c", it.color)
-            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape)) }
+            .put("sx", it.sx).put("sy", it.sy).put("o", it.orig).put("f", it.font).put("e", it.fx).put("sh", it.shape).put("n", it.name)) }
         File(dir, "${p.id}.json").writeText(JSONObject().put("name", p.name).put("w", p.w).put("h", p.h)
             .put("bg", p.bg).put("fl", p.filter).put("adj", p.adj.joinToString(",")).put("layers", a).toString())
     }

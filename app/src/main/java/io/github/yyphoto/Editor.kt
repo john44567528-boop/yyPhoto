@@ -62,6 +62,8 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
     var z by remember { mutableFloatStateOf(1f) }
     var off by remember { mutableStateOf(Offset.Zero) }
     var menu by remember { mutableStateOf(false) }
+    var layersOpen by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<Int?>(null) }
     var adjust by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf(false) }
     var param by remember { mutableIntStateOf(0) }
@@ -181,8 +183,6 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
                         Tool(Icons.Default.Brush, "Кисть", drawing) { drawing = !drawing; sel = -1; picking = false }
                         Tool(Icons.Default.Tune, "Коррекция", adjust) { adjust = !adjust }
                         Tool(Icons.Default.Crop, "Холст") { crop = true }
-                        Tool(Icons.Default.FlipToFront, "Наверх") { if (sel in p.layers.indices) { val l = p.layers[sel]
-                            p = p.copy(layers = p.layers - l + l); sel = p.layers.lastIndex } }
                         Tool(Icons.Default.Delete, "Удалить") { if (sel in p.layers.indices) {
                             p = p.copy(layers = p.layers.filterIndexed { n, _ -> n != sel }); sel = -1 } }
                     }
@@ -288,6 +288,7 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
                     }
                 }
             }
+            SmallFloatingActionButton({ layersOpen = true }, Modifier.align(Alignment.TopEnd)) { Icon(Icons.Default.Layers, "Слои") }
         }
     }
 
@@ -322,6 +323,62 @@ fun Editor(store: Store, initial: Project, startCut: Boolean, close: () -> Unit)
                 }
             }
         }
+    }
+    fun title(l: Layer) = l.name.ifEmpty {
+        when {
+            l.image.isNotEmpty() -> "Фото"
+            l.shape == 100 -> "Штрих"
+            l.shape > 0 -> shapes[l.shape - 1]
+            else -> l.text
+        }
+    }
+    fun move(l: Layer, d: Int): Boolean {
+        val from = p.layers.indexOfFirst { it === l }
+        if (from < 0 || from + d !in p.layers.indices) return false
+        val selected = p.layers.getOrNull(sel)
+        val list = p.layers.toMutableList().apply { add(from + d, removeAt(from)) }
+        p = p.copy(layers = list)
+        sel = list.indexOfFirst { it === selected }
+        return true
+    }
+    if (layersOpen) ModalBottomSheet({ layersOpen = false }) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp).fillMaxWidth()) {
+            Text(if (p.layers.isEmpty()) "Слоёв пока нет" else "Слои: тяните за ≡, чтобы менять порядок",
+                style = MaterialTheme.typography.titleMedium)
+            p.layers.asReversed().toList().forEach { l ->
+                key(System.identityHashCode(l)) {
+                    val index = p.layers.indexOfFirst { it === l }
+                    Surface({ sel = index }, Modifier.fillMaxWidth().height(64.dp).padding(vertical = 4.dp),
+                        shape = MaterialTheme.shapes.large,
+                        color = if (index == sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.DragHandle, "Перетащить", Modifier.pointerInput(Unit) {
+                                var moved = 0f
+                                val row = 64.dp.toPx()
+                                detectDragGestures(onDragStart = { moved = 0f }) { change, drag ->
+                                    change.consume()
+                                    moved += drag.y
+                                    if (moved > row / 2 && move(l, -1)) moved -= row
+                                    else if (moved < -row / 2 && move(l, 1)) moved += row
+                                }
+                            }.padding(16.dp))
+                            Text(title(l), Modifier.weight(1f), maxLines = 1)
+                            IconButton({ renaming = p.layers.indexOfFirst { it === l } }) { Icon(Icons.Default.Edit, "Переименовать") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    renaming?.let { n ->
+        var t by remember(n) { mutableStateOf(p.layers.getOrNull(n)?.let { title(it) } ?: "") }
+        AlertDialog({ renaming = null }, title = { Text("Название слоя") },
+            text = { OutlinedTextField(t, { t = it }, singleLine = true, shape = MaterialTheme.shapes.large) },
+            confirmButton = { Button({
+                p = p.copy(layers = p.layers.mapIndexed { i, l -> if (i == n) l.copy(name = t.trim()) else l })
+                renaming = null
+            }) { Text("Готово") } },
+            dismissButton = { TextButton({ renaming = null }) { Text("Отмена") } })
     }
     if (export) {
         var png by remember { mutableStateOf(true) }
