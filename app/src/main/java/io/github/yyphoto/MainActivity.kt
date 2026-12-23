@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(bar, bar)
             }
             AppTheme(prefs, dark) {
+                var open by remember { mutableStateOf<Project?>(null) }
                 var cut by remember { mutableStateOf(false) }
                 open?.let { Editor(store, it, cut) { open = null } } ?: Home(store, prefs, { prefs = it; it.save(this) }) { p, c -> cut = c; open = p }
             }
