@@ -24,32 +24,34 @@ import androidx.compose.ui.geometry.Size
 private fun near(a: Int, b: Int, t: Int) =
     abs(C.red(a) - C.red(b)) <= t && abs(C.green(a) - C.green(b)) <= t && abs(C.blue(a) - C.blue(b)) <= t
 
-// edges = true: заливка от краёв, иначе удаляется весь цвет seed
-private fun erase(b: Bitmap, t: Int, edges: Boolean, seed: Int = 0) {
+// Удаляется только связанная область: заливка останавливается на границе другого цвета.
+// start < 0 — от краёв фото, иначе от точки касания.
+private fun erase(b: Bitmap, t: Int, start: Int = -1) {
     val w = b.width; val h = b.height
     val px = IntArray(w * h)
     b.getPixels(px, 0, w, 0, 0, w, h)
-    if (!edges) {
-        for (i in px.indices) if (near(px[i], seed, t)) px[i] = 0
-    } else {
-        val refs = intArrayOf(px[0], px[w - 1], px[w * (h - 1)], px[w * h - 1])
-        val seen = BooleanArray(w * h)
-        val stack = IntArray(w * h)
-        var n = 0
-        fun add(i: Int) {
-            if (!seen[i] && refs.any { near(px[i], it, t) }) { seen[i] = true; stack[n++] = i }
+    val refs = if (start < 0) intArrayOf(px[0], px[w - 1], px[w * (h - 1)], px[w * h - 1]) else intArrayOf(px[start])
+    val seen = BooleanArray(w * h)
+    val stack = IntArray(w * h)
+    var n = 0
+    fun add(i: Int) {
+        // прозрачные пиксели пропускаем насквозь, чтобы повторное «Авто» шло дальше
+        if (!seen[i] && ((start < 0 && C.alpha(px[i]) == 0) || refs.any { C.alpha(it) > 0 && near(px[i], it, t) })) {
+            seen[i] = true; stack[n++] = i
         }
+    }
+    if (start < 0) {
         for (x in 0 until w) { add(x); add(w * (h - 1) + x) }
         for (y in 0 until h) { add(w * y); add(w * y + w - 1) }
-        while (n > 0) {
-            val i = stack[--n]
-            if (i % w > 0) add(i - 1)
-            if (i % w < w - 1) add(i + 1)
-            if (i >= w) add(i - w)
-            if (i < w * (h - 1)) add(i + w)
-        }
-        for (i in px.indices) if (seen[i]) px[i] = 0
+    } else add(start)
+    while (n > 0) {
+        val i = stack[--n]
+        if (i % w > 0) add(i - 1)
+        if (i % w < w - 1) add(i + 1)
+        if (i >= w) add(i - w)
+        if (i < w * (h - 1)) add(i + w)
     }
+    for (i in px.indices) if (seen[i]) px[i] = 0
     b.setPixels(px, 0, w, 0, 0, w, h)
 }
 
@@ -60,6 +62,7 @@ fun Cutout(store: Store, layer: Layer, done: (Layer) -> Unit, cancel: () -> Unit
     val work = remember { store.bitmap(layer.image)!!.copy(Bitmap.Config.ARGB_8888, true).apply { setHasAlpha(true) } }
     var mode by remember { mutableIntStateOf(0) }
     var amount by remember { mutableFloatStateOf(40f) }
+    var tolerance by remember { mutableFloatStateOf(30f) }
     var version by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -82,8 +85,8 @@ fun Cutout(store: Store, layer: Layer, done: (Layer) -> Unit, cancel: () -> Unit
                                 val k = work.width.toFloat() / size.width
                                 var x = down.position.x * k; var y = down.position.y * k
                                 if (mode == 2) {
-                                    val seed = work.getPixel(x.toInt().coerceIn(0, work.width - 1), y.toInt().coerceIn(0, work.height - 1))
-                                    if (C.alpha(seed) > 0) run { erase(work, amount.toInt(), false, seed) }
+                                    val px = x.toInt().coerceIn(0, work.width - 1); val py = y.toInt().coerceIn(0, work.height - 1)
+                                    if (C.alpha(work.getPixel(px, py)) > 0) run { erase(work, tolerance.toInt(), py * work.width + px) }
                                     return@awaitEachGesture
                                 }
                                 val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -108,15 +111,20 @@ fun Cutout(store: Store, layer: Layer, done: (Layer) -> Unit, cancel: () -> Unit
                 }
                 if (busy) CircularProgressIndicator()
             }
-            Text(listOf("Водите пальцем, чтобы стереть", "Водите пальцем, чтобы вернуть", "Нажмите на цвет, чтобы убрать его")[mode] +
-                ". «Авто» убирает однотонный фон", style = MaterialTheme.typography.labelMedium)
+            Text(listOf("Водите пальцем, чтобы стереть", "Водите пальцем, чтобы вернуть", "Нажмите на фон: уберётся только эта область")[mode],
+                style = MaterialTheme.typography.labelMedium)
             Chips(listOf("Стереть" to 0, "Вернуть" to 1, "По цвету" to 2), mode) { mode = it }
-            Text(if (mode == 2) "Чувствительность: нажмите на цвет" else "Размер кисти / чувствительность")
-            Slider(amount, { amount = it }, valueRange = 5f..120f)
+            if (mode == 2) {
+                Text("Чувствительность: ${tolerance.toInt()}")
+                Slider(tolerance, { tolerance = it }, valueRange = 3f..100f)
+            } else {
+                Text("Размер кисти")
+                Slider(amount, { amount = it }, valueRange = 5f..120f)
+            }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 TextButton(cancel) { Text("Отмена") }
                 TextButton({ run { android.graphics.Canvas(work).drawBitmap(original, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) }) } }) { Text("Сброс") }
-                FilledTonalButton({ run { erase(work, amount.toInt(), true) } }) { Text("Авто") }
+                FilledTonalButton({ run { erase(work, tolerance.toInt()) } }) { Text("Авто") }
                 Button({ scope.launch {
                     val name = withContext(Dispatchers.IO) { store.savePng(work) }
                     done(layer.copy(image = name, orig = origName))
